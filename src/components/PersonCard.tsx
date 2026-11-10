@@ -1,6 +1,19 @@
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeOut,
+  LinearTransition,
+  ReduceMotion,
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { NumeroAnimado } from './anim/NumeroAnimado';
+import { PressableEscala } from './anim/PressableEscala';
+import { reacomodar } from './anim/entradas';
 import ReanimatedSwipeable, {
   SwipeableMethods,
 } from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -48,8 +61,30 @@ export const PersonCard = memo(function PersonCard({
 }: Props) {
   const { colors } = useTheme();
   const s = useMemo(() => createStyles(colors), [colors]);
-  const accentColor = pago ? colors.success : colors.accent;
   const expanded = !oculto;
+
+  // pago: barra lateral e borda vão do roxo pro verde em vez de trocar de repente;
+  // chevron gira em vez de trocar de ícone
+  const pagoAnim = useSharedValue(pago ? 1 : 0);
+  const abertoAnim = useSharedValue(expanded ? 1 : 0);
+  useEffect(() => {
+    const cfg = {
+      duration: 320,
+      easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    };
+    pagoAnim.value = withTiming(pago ? 1 : 0, cfg);
+    abertoAnim.value = withTiming(expanded ? 1 : 0, { ...cfg, duration: 200 });
+  }, [pago, expanded, pagoAnim, abertoAnim]);
+  const barStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(pagoAnim.value, [0, 1], [colors.accent, colors.success]),
+  }));
+  const cardStyle = useAnimatedStyle(() => ({
+    borderColor: interpolateColor(pagoAnim.value, [0, 1], [colors.border, colors.successBorder]),
+  }));
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${abertoAnim.value * 180}deg` }],
+  }));
   const [shared, setShared] = useState(false);
   const swipeableRef = useRef<SwipeableMethods>(null);
 
@@ -94,7 +129,7 @@ export const PersonCard = memo(function PersonCard({
       friction={2}
       overshootLeft={false}
     >
-      <Animated.View style={[s.card, pago && s.cardPago]} layout={LinearTransition.duration(180)}>
+      <Animated.View style={[s.card, cardStyle]} layout={LinearTransition.duration(180)}>
         <TouchableOpacity
           style={s.header}
           onPress={() => {
@@ -104,12 +139,25 @@ export const PersonCard = memo(function PersonCard({
           activeOpacity={0.7}
         >
           <View style={s.left}>
-            <View style={[s.bar, { backgroundColor: accentColor }]} />
+            <Animated.View style={[s.bar, barStyle]} />
             <View style={s.nameValueCol}>
-              <Text style={s.name}>{pessoa.dono}</Text>
-              <Text style={[s.total, pago && s.totalPago]}>
-                R$ {pessoa.total_individual.toFixed(2)}
-              </Text>
+              <View style={s.nameRow}>
+                <Text style={s.name}>{pessoa.dono}</Text>
+                {pago && (
+                  <Animated.View
+                    entering={FadeIn.duration(260).reduceMotion(ReduceMotion.System)}
+                    exiting={FadeOut.duration(120)}
+                    style={s.pagoSelo}
+                  >
+                    <IconCheck size={9} color={colors.success} />
+                    <Text style={s.pagoSeloText}>pago</Text>
+                  </Animated.View>
+                )}
+              </View>
+              <NumeroAnimado
+                valor={pessoa.total_individual}
+                style={[s.total, pago && s.totalPago]}
+              />
               {!expanded && (
                 <Text style={s.itemCount}>
                   {pessoa.itens.length} {pessoa.itens.length === 1 ? 'item' : 'itens'}
@@ -145,7 +193,9 @@ export const PersonCard = memo(function PersonCard({
               style={s.iconBtn}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <IconChevron size={14} color={colors.placeholder} up={expanded} />
+              <Animated.View style={chevronStyle}>
+                <IconChevron size={14} color={colors.placeholder} up={false} />
+              </Animated.View>
             </TouchableOpacity>
           </View>
         </TouchableOpacity>
@@ -158,37 +208,45 @@ export const PersonCard = memo(function PersonCard({
           >
             {[...pessoa.itens]
               .sort((a, b) => b.valor - a.valor)
-              .map((item, idx) => (
-                <TouchableOpacity
-                  key={idx}
-                  style={s.row}
-                  onPress={() => onEditarItem(item, pessoa.dono)}
-                  activeOpacity={0.7}
+              .map((item) => (
+                // chave estável: um item que sai (movido, dividido, removido) some
+                // suavemente e os outros sobem pro lugar, em vez de pular
+                <Animated.View
+                  key={`${item.descricao}|${item.data}`}
+                  entering={FadeIn.duration(220).reduceMotion(ReduceMotion.System)}
+                  exiting={FadeOut.duration(160)}
+                  layout={reacomodar}
                 >
-                  <View style={s.descCol}>
-                    <View style={s.descRow}>
-                      <Text style={s.desc}>{item.descricao}</Text>
-                      {item.editado && (
-                        <View style={[s.tag, s.tagEditado]}>
-                          <Text style={[s.tagText, s.tagTextEditado]}>editado</Text>
-                        </View>
-                      )}
-                      {item.dividido && (
-                        <View style={[s.tag, s.tagDividido]}>
-                          <Text style={[s.tagText, s.tagTextDividido]}>dividido</Text>
-                        </View>
-                      )}
+                  <TouchableOpacity
+                    style={s.row}
+                    onPress={() => onEditarItem(item, pessoa.dono)}
+                    activeOpacity={0.7}
+                  >
+                    <View style={s.descCol}>
+                      <View style={s.descRow}>
+                        <Text style={s.desc}>{item.descricao}</Text>
+                        {item.editado && (
+                          <View style={[s.tag, s.tagEditado]}>
+                            <Text style={[s.tagText, s.tagTextEditado]}>editado</Text>
+                          </View>
+                        )}
+                        {item.dividido && (
+                          <View style={[s.tag, s.tagDividido]}>
+                            <Text style={[s.tagText, s.tagTextDividido]}>dividido</Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text style={s.date}>{item.data}</Text>
                     </View>
-                    <Text style={s.date}>{item.data}</Text>
-                  </View>
-                  <View style={s.badge}>
-                    <Text style={s.badgeText}>R$ {item.valor.toFixed(2)}</Text>
-                  </View>
-                </TouchableOpacity>
+                    <View style={s.badge}>
+                      <NumeroAnimado valor={item.valor} style={s.badgeText} />
+                    </View>
+                  </TouchableOpacity>
+                </Animated.View>
               ))}
             <View style={s.bodyFooter}>
               <Text style={s.dica}>Toque num item para editar ou dividir</Text>
-              <TouchableOpacity
+              <PressableEscala
                 style={[s.btnPago, pago && s.btnPagoAtivo]}
                 onPress={() => {
                   haptic.success();
@@ -200,7 +258,7 @@ export const PersonCard = memo(function PersonCard({
                 <Text style={[s.btnPagoText, pago && s.btnPagoTextAtivo]}>
                   {pago ? 'Desmarcar' : 'Marcar pago'}
                 </Text>
-              </TouchableOpacity>
+              </PressableEscala>
             </View>
           </Animated.View>
         )}
@@ -249,7 +307,17 @@ function createStyles(c: ThemeColors) {
       overflow: 'hidden',
       marginHorizontal: 16,
     },
-    cardPago: { borderColor: c.successBorder },
+    nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    pagoSelo: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 6,
+      backgroundColor: c.successSurface,
+    },
+    pagoSeloText: { color: c.success, fontSize: 9, fontWeight: '800', textTransform: 'uppercase' },
     header: {
       flexDirection: 'row',
       alignItems: 'center',

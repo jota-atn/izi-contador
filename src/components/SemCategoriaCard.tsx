@@ -1,6 +1,8 @@
 import { memo, useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import Animated, { FadeOut } from 'react-native-reanimated';
 import { Gasto, RelatorioPessoa } from '../types';
+import { reacomodar } from './anim/entradas';
 import { IconWarning } from './icons/IconWarning';
 import { useTheme } from '../hooks/useTheme';
 import { ThemeColors } from '../theme/tokens';
@@ -34,8 +36,14 @@ export const SemCategoriaCard = memo(function SemCategoriaCard({
       </Text>
 
       <View style={s.body}>
-        {grupo.itens.map((item, idx) => (
-          <View key={idx} style={s.itemBloco}>
+        {grupo.itens.map((item) => (
+          // item atribuído some suavemente e os de baixo sobem pro lugar
+          <Animated.View
+            key={`${item.descricao}|${item.data}`}
+            exiting={FadeOut.duration(180)}
+            layout={reacomodar}
+            style={s.itemBloco}
+          >
             <TouchableOpacity
               style={s.row}
               onPress={() => onEditarItem(item, grupo.dono)}
@@ -80,7 +88,7 @@ export const SemCategoriaCard = memo(function SemCategoriaCard({
                 ))}
               </ScrollView>
             )}
-          </View>
+          </Animated.View>
         ))}
       </View>
     </View>

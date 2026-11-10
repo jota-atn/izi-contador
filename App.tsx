@@ -10,7 +10,18 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import Animated, { LinearTransition } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeOut,
+  LinearTransition,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { entradaCascata } from './src/components/anim/entradas';
+
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
@@ -95,6 +106,9 @@ import { IconSun } from './src/components/icons/IconSun';
 import { IconMoon } from './src/components/icons/IconMoon';
 import { ThemeProvider, useTheme } from './src/hooks/useTheme';
 import { ThemeColors } from './src/theme/tokens';
+
+// troca de aba: o conteúdo novo aparece com um fade curto em vez de pular
+const trocaAba = FadeIn.duration(200).reduceMotion(ReduceMotion.System);
 
 export default function App() {
   return (
@@ -229,6 +243,20 @@ function AppContent() {
   const [termoBusca, setTermoBusca] = useState('');
   const [activeTab, setActiveTab] = useState<'fatura' | 'stats' | 'bot'>('fatura');
   const [tabBarHeight, setTabBarHeight] = useState(0);
+  const [tabBarWidth, setTabBarWidth] = useState(0);
+  // indicador da aba ativa desliza entre as abas
+  const indicadorX = useSharedValue(0);
+  useEffect(() => {
+    const idx = ['fatura', 'stats', 'bot'].indexOf(activeTab);
+    indicadorX.value = withTiming((idx * tabBarWidth) / 3, {
+      duration: 260,
+      easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    });
+  }, [activeTab, tabBarWidth, indicadorX]);
+  const indicadorStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: indicadorX.value }],
+  }));
   const [toast, setToast] = useState<ToastInfo | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const donoAtualRef = useRef('');
@@ -962,7 +990,7 @@ function AppContent() {
           </View>
 
           {activeTab === 'fatura' && (
-            <>
+            <Animated.View style={{ flex: 1 }} entering={trocaAba}>
               {meses.length > 1 && (
                 <MonthSelector
                   meses={meses}
@@ -1006,7 +1034,13 @@ function AppContent() {
                     />
                   </View>
                 )}
-                <View style={{ marginHorizontal: 16 }}>
+                {/* key por mês: ao trocar de mês os cards entram de novo em cascata e o
+                    total conta a partir do zero */}
+                <Animated.View
+                  key={`total-${mesSelecionado}`}
+                  entering={entradaCascata(0)}
+                  style={{ marginHorizontal: 16 }}
+                >
                   <TotalCard
                     total={dadosExibidos.total_fatura}
                     numeroPessoas={pessoas.length}
@@ -1017,19 +1051,27 @@ function AppContent() {
                     onCobrarPendentes={compartilharPendentes}
                     onExportarPdf={exportarRelatorioPdf}
                   />
-                </View>
-                <View style={{ marginHorizontal: 16 }}>
+                </Animated.View>
+                <Animated.View
+                  key={`pizza-${mesSelecionado}`}
+                  entering={entradaCascata(1)}
+                  style={{ marginHorizontal: 16 }}
+                >
                   <PieChartCard pessoas={pessoas} />
-                </View>
+                </Animated.View>
                 {semCategoria && (
-                  <View style={{ marginHorizontal: 16 }}>
+                  <Animated.View
+                    exiting={FadeOut.duration(200)}
+                    layout={LinearTransition.duration(200)}
+                    style={{ marginHorizontal: 16 }}
+                  >
                     <SemCategoriaCard
                       grupo={semCategoria}
                       pessoas={nomesPessoas}
                       onEditarItem={handleEditarItem}
                       onAtribuir={handleAtribuirRapido}
                     />
-                  </View>
+                  </Animated.View>
                 )}
                 {avisosAtivos.length > 0 && (
                   <View style={{ marginHorizontal: 16 }}>
@@ -1044,10 +1086,14 @@ function AppContent() {
                     <EdicoesOrfasCard itens={itensOrfaos} />
                   </View>
                 )}
-                {pessoasOrdenadas.map((pessoa) => {
+                {pessoasOrdenadas.map((pessoa, i) => {
                   const ep = getEstado(mesSelecionado, pessoa.dono);
                   return (
-                    <Animated.View key={pessoa.dono} layout={LinearTransition.duration(200)}>
+                    <Animated.View
+                      key={`${mesSelecionado}-${pessoa.dono}`}
+                      entering={entradaCascata(i + 2)}
+                      layout={LinearTransition.duration(200)}
+                    >
                       <PersonCard
                         pessoa={pessoa}
                         mes={dadosExibidos.mes}
@@ -1076,17 +1122,19 @@ function AppContent() {
                   IziContador • Automático • {new Date().getFullYear()}
                 </Text>
               </ScrollView>
-            </>
+            </Animated.View>
           )}
 
           {activeTab === 'stats' && (
-            <EstatsScreen
-              historico={historicoCompleto}
-              meses={meses}
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              categorias={categorias}
-            />
+            <Animated.View style={{ flex: 1 }} entering={trocaAba}>
+              <EstatsScreen
+                historico={historicoCompleto}
+                meses={meses}
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                categorias={categorias}
+              />
+            </Animated.View>
           )}
 
           <View style={{ flex: 1, display: activeTab === 'bot' ? 'flex' : 'none' }}>
@@ -1101,8 +1149,19 @@ function AppContent() {
 
           <View
             style={[tabS.bar, { paddingBottom: insets.bottom }]}
-            onLayout={(e) => setTabBarHeight(e.nativeEvent.layout.height)}
+            onLayout={(e) => {
+              setTabBarHeight(e.nativeEvent.layout.height);
+              setTabBarWidth(e.nativeEvent.layout.width);
+            }}
           >
+            {tabBarWidth > 0 && (
+              <Animated.View
+                style={[tabS.indicador, { width: tabBarWidth / 3 }, indicadorStyle]}
+                pointerEvents="none"
+              >
+                <View style={tabS.indicadorLinha} />
+              </Animated.View>
+            )}
             {(
               [
                 { key: 'fatura', label: 'Fatura', Icon: IconCard },
@@ -1272,5 +1331,7 @@ function createTabStyles(colors: ThemeColors) {
       letterSpacing: 0.2,
     },
     labelActive: { color: colors.accentLight },
+    indicador: { position: 'absolute', top: -1, left: 0, alignItems: 'center' },
+    indicadorLinha: { width: 28, height: 2, borderRadius: 1, backgroundColor: colors.accent },
   });
 }

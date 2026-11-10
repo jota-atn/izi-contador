@@ -1,6 +1,17 @@
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import Animated, { LinearTransition } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeOut,
+  ReduceMotion,
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { NumeroAnimado } from './anim/NumeroAnimado';
+import { PressableEscala } from './anim/PressableEscala';
 import { IconUsers } from './icons/IconUsers';
 import { IconPdf } from './icons/IconPdf';
 import { nomeMes } from '../utils/meses';
@@ -42,15 +53,37 @@ export const TotalCard = memo(function TotalCard({
   const ratio = total > 0 ? totalPago / total : 0;
   const quitada = numeroPessoas > 0 && numPendente === 0;
 
+  // barra pago/pendente desliza até a nova proporção; borda do card vai ficando verde
+  // quando a fatura é quitada
+  const progresso = useSharedValue(ratio);
+  const quitadaAnim = useSharedValue(quitada ? 1 : 0);
+  useEffect(() => {
+    const cfg = {
+      duration: 450,
+      easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    };
+    progresso.value = withTiming(ratio, cfg);
+    quitadaAnim.value = withTiming(quitada ? 1 : 0, cfg);
+  }, [ratio, quitada, progresso, quitadaAnim]);
+  const fillStyle = useAnimatedStyle(() => ({ width: `${progresso.value * 100}%` }));
+  const bordaStyle = useAnimatedStyle(() => ({
+    borderColor: interpolateColor(quitadaAnim.value, [0, 1], [colors.border, colors.successBorder]),
+  }));
+
   return (
-    <View style={[s.card, quitada && s.cardQuitada]}>
+    <Animated.View style={[s.card, bordaStyle]}>
       <View style={s.headerRow}>
         <Text style={s.headerLabel}>Fatura Total</Text>
         <View style={s.headerRight}>
           {quitada && (
-            <View style={s.quitadaBadge}>
+            <Animated.View
+              entering={FadeIn.duration(300).reduceMotion(ReduceMotion.System)}
+              exiting={FadeOut.duration(150)}
+              style={s.quitadaBadge}
+            >
               <Text style={s.quitadaText}>✓ Quitada</Text>
-            </View>
+            </Animated.View>
           )}
           {onExportarPdf && (
             <TouchableOpacity
@@ -62,7 +95,7 @@ export const TotalCard = memo(function TotalCard({
           )}
         </View>
       </View>
-      <Text style={s.totalValor}>R$ {total.toFixed(2)}</Text>
+      <NumeroAnimado valor={total} contarAoMontar duracao={700} style={s.totalValor} />
 
       <View style={s.badgesRow}>
         <View style={s.pessoasBadge}>
@@ -107,11 +140,7 @@ export const TotalCard = memo(function TotalCard({
       {numeroPessoas > 0 && (
         <View style={s.painel}>
           <View style={s.barTrack}>
-            <Animated.View
-              layout={LinearTransition.duration(300)}
-              style={[s.barFill, { flex: ratio }]}
-            />
-            <View style={{ flex: 1 - ratio }} />
+            <Animated.View style={[s.barFill, fillStyle]} />
           </View>
 
           <View style={s.rows}>
@@ -121,7 +150,7 @@ export const TotalCard = memo(function TotalCard({
               <Text style={[s.pessoas, { color: colors.success }]}>
                 {numPago} {numPago === 1 ? 'pessoa' : 'pessoas'}
               </Text>
-              <Text style={[s.valor, { color: colors.success }]}>R$ {totalPago.toFixed(2)}</Text>
+              <NumeroAnimado valor={totalPago} style={[s.valor, { color: colors.success }]} />
             </View>
 
             <View style={s.row}>
@@ -130,33 +159,27 @@ export const TotalCard = memo(function TotalCard({
               <Text style={[s.pessoas, { color: '#78716c' }]}>
                 {numPendente} {numPendente === 1 ? 'pessoa' : 'pessoas'}
               </Text>
-              <Text style={[s.valor, { color: colors.pending }]}>
-                R$ {totalPendente.toFixed(2)}
-              </Text>
+              <NumeroAnimado valor={totalPendente} style={[s.valor, { color: colors.pending }]} />
             </View>
           </View>
 
           {numPendente > 0 && (onPagarFatura || onCobrarPendentes) && (
             <View style={s.acoesPendentes}>
               {onCobrarPendentes && (
-                <TouchableOpacity
-                  style={s.btnCobrar}
-                  onPress={onCobrarPendentes}
-                  activeOpacity={0.8}
-                >
+                <PressableEscala style={s.btnCobrar} onPress={onCobrarPendentes}>
                   <Text style={s.btnCobrarText}>Cobrar pendentes</Text>
-                </TouchableOpacity>
+                </PressableEscala>
               )}
               {onPagarFatura && (
-                <TouchableOpacity style={s.btnPagar} onPress={onPagarFatura} activeOpacity={0.8}>
+                <PressableEscala style={s.btnPagar} onPress={onPagarFatura}>
                   <Text style={s.btnPagarText}>Marcar tudo pago</Text>
-                </TouchableOpacity>
+                </PressableEscala>
               )}
             </View>
           )}
         </View>
       )}
-    </View>
+    </Animated.View>
   );
 });
 
@@ -169,7 +192,6 @@ function createStyles(c: ThemeColors) {
       borderWidth: 1,
       borderColor: c.border,
     },
-    cardQuitada: { borderColor: c.successBorder },
     headerRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
     headerLabel: {
       color: c.textFaint,

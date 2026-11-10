@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import Animated, { FadeInLeft, FadeInRight, ReduceMotion } from 'react-native-reanimated';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { formatMesAno } from '../utils/meses';
 import { useTheme } from '../hooks/useTheme';
@@ -16,6 +17,18 @@ export function MonthSelector({ meses, selected, onChange }: Props) {
   const idx = meses.indexOf(selected);
   const canPrev = idx < meses.length - 1;
   const canNext = idx > 0;
+  // nome do mês entra pelo lado de onde você veio: avançar pro mês seguinte (→) entra
+  // pela direita, voltar (←) entra pela esquerda
+  // (padrão do React de "guardar o valor anterior" com estado, ajustado durante o render)
+  const [idxAnterior, setIdxAnterior] = useState(idx);
+  const [avancou, setAvancou] = useState(false);
+  if (idx !== idxAnterior) {
+    setAvancou(idx < idxAnterior);
+    setIdxAnterior(idx);
+  }
+  const entrada = (avancou ? FadeInRight : FadeInLeft)
+    .duration(220)
+    .reduceMotion(ReduceMotion.System);
 
   return (
     <View style={s.row}>
@@ -29,7 +42,9 @@ export function MonthSelector({ meses, selected, onChange }: Props) {
       </TouchableOpacity>
 
       <View style={s.labelWrap}>
-        <Text style={s.label}>{selected ? formatMesAno(selected) : '—'}</Text>
+        <Animated.View key={selected} entering={entrada}>
+          <Text style={s.label}>{selected ? formatMesAno(selected) : '—'}</Text>
+        </Animated.View>
         <Text style={s.counter}>
           {meses.length - idx} de {meses.length}
         </Text>
