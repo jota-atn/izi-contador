@@ -29,6 +29,11 @@ interface Props {
   onDeletar: () => void;
   onDividir: () => void;
   onCriarRegra: (keyword: string, pessoa: string) => void;
+  onCriarRegraParcela: (
+    keyword: string,
+    pessoa: string,
+    parcela: { atual: number; total: number },
+  ) => void;
   onClose: () => void;
 }
 
@@ -41,6 +46,7 @@ export function EditarItemModal({
   onDeletar,
   onDividir,
   onCriarRegra,
+  onCriarRegraParcela,
   onClose,
 }: Props) {
   const { colors } = useTheme();
@@ -79,7 +85,10 @@ export function EditarItemModal({
     if (!donoFinal) return;
     onSalvar(donoFinal, desc.trim() || item!.descricao);
     if (criarRegra && mudouDono) {
-      onCriarRegra(keywordRegra, donoFinal);
+      // parcelado: só essa compra, até a última parcela (como anotar o nome no Nubank);
+      // compra à vista: regra permanente pra esse comerciante
+      if (item!.parcela) onCriarRegraParcela(keywordRegra, donoFinal, item!.parcela);
+      else onCriarRegra(keywordRegra, donoFinal);
     }
     onClose();
   }
@@ -202,11 +211,13 @@ export function EditarItemModal({
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.regraText}>
-                  Sempre atribuir &ldquo;{keywordRegra}&rdquo; a {donoFinal}
+                  {item.parcela
+                    ? `Atribuir as próximas parcelas a ${donoFinal}`
+                    : `Sempre atribuir \u201c${keywordRegra}\u201d a ${donoFinal}`}
                 </Text>
                 <Text style={s.regraSub}>
                   {item.parcela
-                    ? 'Cria uma regra: as próximas parcelas e novas compras com esse nome já chegam para essa pessoa.'
+                    ? `Até a parcela ${item.parcela.total}/${item.parcela.total}, só desta compra — como anotar o nome no Nubank.`
                     : 'Cria uma regra: novas compras com esse nome já chegam para essa pessoa nos próximos meses.'}
                 </Text>
               </View>

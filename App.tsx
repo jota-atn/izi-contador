@@ -27,6 +27,7 @@ import { useHistorico } from './src/hooks/useHistorico';
 import { useRegrasAlocacao } from './src/hooks/useRegrasAlocacao';
 import { useAssinaturas } from './src/hooks/useAssinaturas';
 import { usePessoasContato } from './src/hooks/usePessoasContato';
+import { useRegrasParcela } from './src/hooks/useRegrasParcela';
 import { useEstadoFatura } from './src/hooks/useEstadoFatura';
 import { useAvisosDispensados } from './src/hooks/useAvisosDispensados';
 import { useEdicoesFatura } from './src/hooks/useEdicoesFatura';
@@ -151,7 +152,14 @@ function AppContent() {
     removerAssinatura,
   } = useAssinaturas(userEmail);
   const { contatos, loaded: contatosLoaded, salvarContato } = usePessoasContato(userEmail);
-  const prefsLoaded = categoriasLoaded && regrasLoaded && assinaturasLoaded && contatosLoaded;
+  const {
+    regrasParcela,
+    loaded: regrasParcelaLoaded,
+    addRegraParcela,
+    removeRegraParcela,
+  } = useRegrasParcela(userEmail);
+  const prefsLoaded =
+    categoriasLoaded && regrasLoaded && assinaturasLoaded && contatosLoaded && regrasParcelaLoaded;
   const { getEstado, toggleOculto, togglePago, marcarTodosPago } = useEstadoFatura(userEmail);
   const { isDispensado, dispensar } = useAvisosDispensados(userEmail);
   const { state, refresh } = useRelatorio(
@@ -161,6 +169,7 @@ function AppContent() {
     categorias,
     regras,
     assinaturas,
+    regrasParcela,
     prefsLoaded,
   );
   const { historico, meses, upsert } = useHistorico(userEmail);
@@ -1150,6 +1159,9 @@ function AppContent() {
         regras={regras}
         addRegra={addRegra}
         removeRegra={removeRegra}
+        regrasParcela={regrasParcela}
+        removeRegraParcela={removeRegraParcela}
+        mesAtual={meses[0] ?? ''}
         assinaturas={assinaturas}
         pessoas={pessoas.map((p) => p.dono)}
         contatos={contatos}
@@ -1210,6 +1222,9 @@ function AppContent() {
         onDeletar={handleDeletarItem}
         onDividir={handleAbrirDivisao}
         onCriarRegra={addRegra}
+        onCriarRegraParcela={(keyword, pessoa, parcela) =>
+          addRegraParcela(keyword, pessoa, dadosExibidos?.mes ?? mesSelecionado, parcela)
+        }
         onClose={() => setItemEditando(null)}
       />
       <DividirItemModal

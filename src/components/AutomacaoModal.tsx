@@ -3,6 +3,7 @@ import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Categorias } from '../config/categorias';
 import { RegrasAlocacao } from '../config/regrasAlocacao';
+import { RegraParcela } from '../config/regrasParcela';
 import { Assinatura } from '../config/assinaturas';
 import { PessoasContato } from '../config/pessoasContato';
 import { CategoriasContent } from './CategoriasContent';
@@ -31,6 +32,9 @@ interface Props {
   regras: RegrasAlocacao;
   addRegra: (keyword: string, pessoa: string) => void;
   removeRegra: (keyword: string) => void;
+  regrasParcela: RegraParcela[];
+  removeRegraParcela: (r: RegraParcela) => void;
+  mesAtual: string;
   assinaturas: Assinatura[];
   pessoas: string[];
   contatos: PessoasContato;
@@ -52,6 +56,9 @@ export function AutomacaoModal({
   regras,
   addRegra,
   removeRegra,
+  regrasParcela,
+  removeRegraParcela,
+  mesAtual,
   assinaturas,
   pessoas,
   contatos,
@@ -102,6 +109,9 @@ export function AutomacaoModal({
             pessoas={pessoas}
             addRegra={addRegra}
             removeRegra={removeRegra}
+            regrasParcela={regrasParcela}
+            removeRegraParcela={removeRegraParcela}
+            mesAtual={mesAtual}
           />
         )}
         {tab === 'assinaturas' && (

@@ -5,6 +5,7 @@ import { RegrasAlocacao, loadRegras, saveRegras } from '../config/regrasAlocacao
 import { Assinatura, loadAssinaturas, saveAssinaturas } from '../config/assinaturas';
 import { loadPixKey, savePixKey } from '../config/pixKey';
 import { PessoasContato, loadPessoasContato, savePessoasContato } from '../config/pessoasContato';
+import { RegraParcela, loadRegrasParcela, saveRegrasParcela } from '../config/regrasParcela';
 
 export const BACKUP_VERSION = 1;
 
@@ -80,6 +81,7 @@ export interface BackupData {
     pixKey: string;
     // opcional: ausente em backups exportados antes dessa tabela existir
     pessoasContato?: PessoasContato;
+    regrasParcela?: RegraParcela[];
   };
 }
 
@@ -98,6 +100,7 @@ export async function gerarBackup(db: SQLiteDatabase, userEmail: string): Promis
     assinaturas,
     pixKey,
     pessoasContato,
+    regrasParcela,
   ] = await Promise.all([
     db.getAllAsync<{ mes: string; data: string }>(
       'SELECT mes, data FROM faturas_v2 WHERE user_id = ?',
@@ -153,6 +156,7 @@ export async function gerarBackup(db: SQLiteDatabase, userEmail: string): Promis
     loadAssinaturas(userEmail),
     loadPixKey(userEmail),
     loadPessoasContato(userEmail),
+    loadRegrasParcela(userEmail),
   ]);
 
   return {
@@ -171,7 +175,7 @@ export async function gerarBackup(db: SQLiteDatabase, userEmail: string): Promis
     edicoesOrfas: edicoesOrfasRaw.map((r) => ({ ...r, deletado: r.deletado === 1 })),
     divisoes,
     divisoesOrfas,
-    config: { categorias, regras, assinaturas, pixKey, pessoasContato },
+    config: { categorias, regras, assinaturas, pixKey, pessoasContato, regrasParcela },
   };
 }
 
@@ -297,5 +301,6 @@ export async function restaurarBackup(
     saveAssinaturas(userEmail, backup.config.assinaturas),
     savePixKey(userEmail, backup.config.pixKey),
     savePessoasContato(userEmail, backup.config.pessoasContato ?? {}),
+    saveRegrasParcela(userEmail, backup.config.regrasParcela ?? []),
   ]);
 }

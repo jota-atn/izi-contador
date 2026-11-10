@@ -161,14 +161,14 @@ describe('parseFatura — categorias e regras', () => {
     expect(pessoa(r, 'ANA')?.total_individual).toBeCloseTo(50);
   });
 
-  it('regra antiga salva com sufixo de parcela (" - 3/10") ainda bate nas próximas parcelas', () => {
+  it('regra antiga salva com sufixo de parcela (" - 3/10") não vira regra da loja inteira', () => {
     const r = parseFatura(
-      csv('2025-02-10,MAGAZINE LUIZA - Parcela 4/10,120,00'),
+      csv('2025-02-10,MAGAZINE LUIZA,120,00'),
       'EU',
       {},
       { 'MAGAZINE LUIZA - 3/10': 'ANA' },
     );
-    expect(pessoa(r, 'ANA')?.total_individual).toBeCloseTo(120);
+    expect(pessoa(r, 'ANA')).toBeUndefined();
   });
 
   it('regra criada via "sempre atribuir" num item agrupado (chave = nome da categoria) persiste entre faturas', () => {
@@ -304,5 +304,48 @@ describe('parseFatura — parcelas', () => {
     const r = parseFatura(csv('2025-01-10,MERCADO - JOAO,50,00'));
     const item = pessoa(r, 'JOAO')?.itens[0];
     expect(item?.parcela).toBeUndefined();
+  });
+});
+
+describe('parseFatura — regra de parcelamento ("sempre atribuir" num parcelado)', () => {
+  // criada a partir da parcela 3/10 na fatura de 2025-03 → 1ª parcela em 2025-01
+  const regra = { keyword: 'MAGAZINE LUIZA', pessoa: 'Sofia', total: 10, inicio: '2025-01' };
+
+  it('atribui as próximas parcelas da mesma compra à pessoa', () => {
+    const r = parseFatura(
+      csv('2025-06-10,MAGAZINE LUIZA - Parcela 6/10,120,00'),
+      'EU',
+      {},
+      {},
+      [],
+      [regra],
+    );
+    expect(pessoa(r, 'SOFIA')?.total_individual).toBeCloseTo(120);
+  });
+
+  it('não pega outra compra parcelada na mesma loja', () => {
+    // começou em 2025-05, não em 2025-01
+    const r = parseFatura(
+      csv('2025-06-10,MAGAZINE LUIZA - Parcela 2/10,80,00'),
+      'EU',
+      {},
+      {},
+      [],
+      [regra],
+    );
+    expect(pessoa(r, 'SOFIA')).toBeUndefined();
+  });
+
+  it('anotação com nome no Nubank vence a regra', () => {
+    const r = parseFatura(
+      csv('2025-06-10,MAGAZINE LUIZA - Pedro - Parcela 6/10,120,00'),
+      'EU',
+      {},
+      {},
+      [],
+      [regra],
+    );
+    expect(pessoa(r, 'PEDRO')?.total_individual).toBeCloseTo(120);
+    expect(pessoa(r, 'SOFIA')).toBeUndefined();
   });
 });

@@ -5,6 +5,7 @@ import { parseFatura } from '../parser/parseFatura';
 import { Categorias } from '../config/categorias';
 import { RegrasAlocacao } from '../config/regrasAlocacao';
 import { Assinatura } from '../config/assinaturas';
+import { RegraParcela } from '../config/regrasParcela';
 
 export type ResultadoSync = { ok: true } | { ok: false; message: string };
 
@@ -22,6 +23,7 @@ export function useRelatorio(
   categorias: Categorias,
   regrasAlocacao: RegrasAlocacao,
   assinaturas: Assinatura[],
+  regrasParcela: RegraParcela[],
   prefsLoaded: boolean,
 ) {
   const [state, setState] = useState<State>({ status: 'idle' });
@@ -33,6 +35,10 @@ export function useRelatorio(
   const categoriasRef = useRef(categorias);
   const regrasRef = useRef(regrasAlocacao);
   const assinaturasRef = useRef(assinaturas);
+  const regrasParcelaRef = useRef(regrasParcela);
+  useEffect(() => {
+    regrasParcelaRef.current = regrasParcela;
+  }, [regrasParcela]);
   const ownerRef = useRef(ownerName);
 
   useEffect(() => {
@@ -78,6 +84,7 @@ export function useRelatorio(
         categoriasRef.current,
         regrasRef.current,
         assinaturasRef.current,
+        regrasParcelaRef.current,
       );
       temDadosRef.current = true;
       setState({ status: 'success', data });

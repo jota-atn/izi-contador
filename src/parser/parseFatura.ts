@@ -2,6 +2,7 @@ import Papa from 'papaparse';
 import { RelatorioFatura, RelatorioPessoa, Gasto, AnotacaoInvalida } from '../types';
 import { Categorias, DEFAULT_CATEGORIAS } from '../config/categorias';
 import { RegrasAlocacao } from '../config/regrasAlocacao';
+import { RegraParcela, encontrarRegraParcela } from '../config/regrasParcela';
 import { Assinatura } from '../config/assinaturas';
 
 export const SEM_CATEGORIA = '__SEM_CATEGORIA__';
@@ -220,6 +221,8 @@ function categorizarItem(
   title: string,
   categorias: Categorias,
   regras: RegrasAlocacao,
+  regrasParcela: RegraParcela[] = [],
+  mes = '',
 ): { exibicao: string; dono: string; parcela?: Parcela } {
   const parcelaMatch = PARCELA_SUFFIX.exec(title);
   const parcelaNums = parcelaMatch ? /(\d+)\/(\d+)/.exec(parcelaMatch[0]) : null;
@@ -244,12 +247,21 @@ function categorizarItem(
 
   const titleBase = titleClean.split('(')[0].trim();
 
+  // "sempre atribuir" num parcelado vale como se o nome tivesse sido anotado no Nubank,
+  // até a última parcela — mas uma anotação de verdade continua vencendo
+  if (!explicitDono && parcela && mes) {
+    const rp = encontrarRegraParcela(regrasParcela, titleBase, mes, parcela);
+    if (rp) explicitDono = normalizeName(rp.pessoa);
+  }
+
   function regraDono(): string | null {
     for (const [keyword, pessoa] of Object.entries(regras)) {
-      // regras antigas criadas via "sempre atribuir" num item parcelado guardaram o
-      // sufixo de exibição (" - 3/10"), que nunca aparece no título — ignora ele
-      const kw = keyword.toUpperCase().replace(PARCELA_EXIBICAO, '').trim();
-      if (kw && titleBase.includes(kw)) return normalizeName(pessoa);
+      // regras antigas criadas via "sempre atribuir" num parcelado guardaram o sufixo
+      // " - 3/10" e nunca bateram com nada. Não dá pra saber de que mês eram, então não
+      // viram regra de parcelamento — e tirar o sufixo as transformaria em regra
+      // permanente pra loja inteira. Continuam sem efeito (a tela de Regras avisa).
+      if (PARCELA_EXIBICAO.test(keyword)) continue;
+      if (titleBase.includes(keyword.toUpperCase())) return normalizeName(pessoa);
     }
     return null;
   }
@@ -314,6 +326,7 @@ export function parseFatura(
   categorias: Categorias = DEFAULT_CATEGORIAS,
   regrasAlocacao: RegrasAlocacao = {},
   assinaturas: Assinatura[] = [],
+  regrasParcela: RegraParcela[] = [],
 ): RelatorioFatura {
   const defaultOwner = normalizeName(defaultOwnerRaw);
   const { data } = Papa.parse<Record<string, string>>(csvText, {
@@ -352,7 +365,13 @@ export function parseFatura(
   >();
 
   for (const row of rows) {
-    const { exibicao, dono, parcela } = categorizarItem(row.title, categorias, regrasAlocacao);
+    const { exibicao, dono, parcela } = categorizarItem(
+      row.title,
+      categorias,
+      regrasAlocacao,
+      regrasParcela,
+      mes,
+    );
     const key = normalizeName(dono);
 
     if (!porDono.has(key)) porDono.set(key, { display: dono, itensMap: new Map() });

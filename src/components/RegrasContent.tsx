@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { RegrasAlocacao } from '../config/regrasAlocacao';
+import { RegraParcela, mesUltimaParcela } from '../config/regrasParcela';
+import { PARCELA_EXIBICAO } from '../parser/parseFatura';
+import { formatMesAno } from '../utils/meses';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { IconClose } from './icons/IconClose';
 import { useTheme } from '../hooks/useTheme';
@@ -11,9 +14,20 @@ interface Props {
   pessoas: string[];
   addRegra: (keyword: string, pessoa: string) => void;
   removeRegra: (keyword: string) => void;
+  regrasParcela: RegraParcela[];
+  removeRegraParcela: (r: RegraParcela) => void;
+  mesAtual: string; // fatura mais recente — define quais parcelamentos já terminaram
 }
 
-export function RegrasContent({ regras, pessoas, addRegra, removeRegra }: Props) {
+export function RegrasContent({
+  regras,
+  pessoas,
+  addRegra,
+  removeRegra,
+  regrasParcela,
+  removeRegraParcela,
+  mesAtual,
+}: Props) {
   const { colors } = useTheme();
   const s = useMemo(() => createStyles(colors), [colors]);
   const [keyword, setKeyword] = useState('');
@@ -39,12 +53,51 @@ export function RegrasContent({ regras, pessoas, addRegra, removeRegra }: Props)
         compra pelo Nubank (&ldquo;- Nome&rdquo;), a anotação vence a regra.
       </Text>
 
+      {regrasParcela.length > 0 && <Text style={s.secao}>Compras parceladas</Text>}
+      {regrasParcela.map((r) => {
+        const ultima = mesUltimaParcela(r);
+        const encerrada = !!mesAtual && mesAtual > ultima;
+        return (
+          <View key={`${r.keyword}|${r.total}|${r.inicio}`} style={s.row}>
+            <View style={{ flex: 1 }}>
+              <View style={s.rowLabels}>
+                <Text style={s.keyword}>{r.keyword}</Text>
+                <Text style={s.arrow}>→</Text>
+                <Text style={s.pessoa}>{r.pessoa}</Text>
+              </View>
+              <Text style={s.detalhe}>
+                {encerrada
+                  ? `Encerrada — última parcela em ${formatMesAno(ultima)}`
+                  : `${r.total} parcelas, até ${formatMesAno(ultima)}`}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => removeRegraParcela(r)}
+              style={s.removeBtn}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <IconClose size={12} color={colors.danger} />
+            </TouchableOpacity>
+          </View>
+        );
+      })}
+
+      {regrasParcela.length > 0 && Object.keys(regras).length > 0 && (
+        <Text style={s.secao}>Sempre</Text>
+      )}
       {Object.entries(regras).map(([kw, p]) => (
         <View key={kw} style={s.row}>
-          <View style={s.rowLabels}>
-            <Text style={s.keyword}>{kw}</Text>
-            <Text style={s.arrow}>→</Text>
-            <Text style={s.pessoa}>{p}</Text>
+          <View style={{ flex: 1 }}>
+            <View style={s.rowLabels}>
+              <Text style={s.keyword}>{kw}</Text>
+              <Text style={s.arrow}>→</Text>
+              <Text style={s.pessoa}>{p}</Text>
+            </View>
+            {PARCELA_EXIBICAO.test(kw) && (
+              <Text style={s.detalheAviso}>
+                Regra antiga de parcela, sem efeito. Remova e marque de novo na próxima parcela.
+              </Text>
+            )}
           </View>
           <TouchableOpacity
             onPress={() => removeRegra(kw)}
@@ -109,6 +162,17 @@ export function RegrasContent({ regras, pessoas, addRegra, removeRegra }: Props)
 function createStyles(c: ThemeColors) {
   return StyleSheet.create({
     scroll: { padding: 16, paddingBottom: 40 },
+    secao: {
+      color: c.textFaint,
+      fontSize: 10,
+      fontWeight: '800',
+      textTransform: 'uppercase',
+      letterSpacing: 0.8,
+      marginTop: 8,
+      marginBottom: 8,
+    },
+    detalhe: { color: c.textFaint, fontSize: 11, marginTop: 3 },
+    detalheAviso: { color: c.pending, fontSize: 11, marginTop: 3, lineHeight: 15 },
     pessoasChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
     pessoaChip: {
       paddingHorizontal: 12,
