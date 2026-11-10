@@ -161,6 +161,16 @@ describe('parseFatura — categorias e regras', () => {
     expect(pessoa(r, 'ANA')?.total_individual).toBeCloseTo(50);
   });
 
+  it('regra antiga salva com sufixo de parcela (" - 3/10") ainda bate nas próximas parcelas', () => {
+    const r = parseFatura(
+      csv('2025-02-10,MAGAZINE LUIZA - Parcela 4/10,120,00'),
+      'EU',
+      {},
+      { 'MAGAZINE LUIZA - 3/10': 'ANA' },
+    );
+    expect(pessoa(r, 'ANA')?.total_individual).toBeCloseTo(120);
+  });
+
   it('regra criada via "sempre atribuir" num item agrupado (chave = nome da categoria) persiste entre faturas', () => {
     // reproduz o fluxo do EditarItemModal: usuário marca "sempre atribuir ALMOÇO a JOAO"
     // num item já agrupado por categoria — a regra fica gravada com o nome da categoria

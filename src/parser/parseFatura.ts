@@ -15,6 +15,8 @@ const SPLIT_FIXED = /\((?:menos\s+)?(\d+(?:[.,]\d+)?)\s+(\w+)\)/i;
 const SPLIT_FIXED_DASH = /\s*-\s*menos\s+(\d+(?:[.,]\d+)?)\s+(\w+)\s*$/i;
 const SPLIT_MULTI = /\(([^\s=(),]+=\d+(?:[.,]\d+)?(?:[,\s]+[^\s=(),]+=\d+(?:[.,]\d+)?)*)\)/i;
 const PARCELA_SUFFIX = /\s*-\s*parcela\s+\d+\/\d+\s*$/i;
+// sufixo como o app exibe a parcela na descrição do item ("LOJA - 3/10")
+export const PARCELA_EXIBICAO = /\s*-\s*\d+\/\d+\s*$/;
 
 interface Row {
   date: string;
@@ -244,7 +246,10 @@ function categorizarItem(
 
   function regraDono(): string | null {
     for (const [keyword, pessoa] of Object.entries(regras)) {
-      if (titleBase.includes(keyword.toUpperCase())) return normalizeName(pessoa);
+      // regras antigas criadas via "sempre atribuir" num item parcelado guardaram o
+      // sufixo de exibição (" - 3/10"), que nunca aparece no título — ignora ele
+      const kw = keyword.toUpperCase().replace(PARCELA_EXIBICAO, '').trim();
+      if (kw && titleBase.includes(kw)) return normalizeName(pessoa);
     }
     return null;
   }

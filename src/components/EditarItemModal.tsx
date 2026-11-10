@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Gasto } from '../types';
 import { haptic } from '../utils/haptic';
+import { PARCELA_EXIBICAO } from '../parser/parseFatura';
 import { IconCheck } from './icons/IconCheck';
 import { IconClose } from './icons/IconClose';
 import { IconSplit } from './icons/IconSplit';
@@ -63,13 +64,22 @@ export function EditarItemModal({
   if (!item) return null;
 
   const donoFinal = modoCustom ? donoCustom.trim().toUpperCase() : donoPicker;
+  // palavra-chave da regra: nome do comerciante como vem na fatura — sem o "- 3/10" da
+  // parcela (senão a regra nunca bate) e sem renomeação/sufixo de divisão feitos no app
+  const keywordRegra = (
+    item.origemDivisao?.item_desc ??
+    item.origemEdicao?.item_desc ??
+    item.descricao
+  )
+    .replace(PARCELA_EXIBICAO, '')
+    .trim();
   const mudouDono = !!donoFinal && donoFinal !== donoAtual;
 
   function handleSalvar() {
     if (!donoFinal) return;
     onSalvar(donoFinal, desc.trim() || item!.descricao);
     if (criarRegra && mudouDono) {
-      onCriarRegra(item!.descricao, donoFinal);
+      onCriarRegra(keywordRegra, donoFinal);
     }
     onClose();
   }
@@ -196,9 +206,16 @@ export function EditarItemModal({
                 {criarRegra && <IconCheck size={10} color="#fff" />}
                 {/* branco fixo — sobre checkbox roxo preenchido nos dois temas */}
               </View>
-              <Text style={s.regraText}>
-                Sempre atribuir &ldquo;{item.descricao}&rdquo; a {donoFinal}
-              </Text>
+              <View style={{ flex: 1 }}>
+                <Text style={s.regraText}>
+                  Sempre atribuir &ldquo;{keywordRegra}&rdquo; a {donoFinal}
+                </Text>
+                <Text style={s.regraSub}>
+                  {item.parcela
+                    ? 'Cria uma regra: as próximas parcelas e novas compras com esse nome já chegam para essa pessoa.'
+                    : 'Cria uma regra: novas compras com esse nome já chegam para essa pessoa nos próximos meses.'}
+                </Text>
+              </View>
             </TouchableOpacity>
           )}
         </ScrollView>
@@ -281,7 +298,7 @@ function createStyles(c: ThemeColors) {
     chipTextAtivo: { color: c.accentTextOn },
     aviso: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 8 },
     avisoText: { color: c.pending, fontSize: 11, fontWeight: '600', lineHeight: 16, flex: 1 },
-    regraRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 16 },
+    regraRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 16 },
     checkbox: {
       width: 18,
       height: 18,
@@ -292,7 +309,8 @@ function createStyles(c: ThemeColors) {
       justifyContent: 'center',
     },
     checkboxAtivo: { backgroundColor: c.accent, borderColor: c.accent },
-    regraText: { color: c.textMuted, fontSize: 12, fontWeight: '600', flex: 1 },
+    regraText: { color: c.textMuted, fontSize: 12, fontWeight: '600' },
+    regraSub: { color: c.placeholder, fontSize: 11, lineHeight: 15, marginTop: 2 },
     footer: {
       gap: 10,
       padding: 24,
