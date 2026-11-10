@@ -25,7 +25,15 @@ export function aplicarEdicoes(dados: RelatorioFatura, edicoes: Edicao[]): Relat
       const dono = ed?.novo_dono ?? pessoa.dono;
       const desc = ed?.nova_desc ?? item.descricao;
       const foiEditado = !!(ed?.novo_dono || ed?.nova_desc);
-      const gastoFinal: Gasto = { ...item, descricao: desc, ...(foiEditado && { editado: true }) };
+      const gastoFinal: Gasto = {
+        ...item,
+        descricao: desc,
+        ...(foiEditado && {
+          editado: true,
+          origemEdicao: { item_desc: item.descricao, item_data: item.data, item_valor: item.valor },
+          donoOriginal: pessoa.dono,
+        }),
+      };
 
       if (!pessoasMap.has(dono)) {
         pessoasMap.set(dono, { dono, itens: [], total_individual: 0 });
