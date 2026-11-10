@@ -49,9 +49,9 @@ function AnotacaoRow({
           {item.titulo}
         </Text>
         <View style={s.amounts}>
-          <Text style={s.soma}>Σ {item.soma.toFixed(2)}</Text>
-          <Text style={s.sep}>vs</Text>
-          <Text style={s.valor}>{item.valor.toFixed(2)}</Text>
+          <Text style={s.soma}>anotado R$ {item.soma.toFixed(2)}</Text>
+          <Text style={s.sep}>de</Text>
+          <Text style={s.valor}>R$ {item.valor.toFixed(2)}</Text>
         </View>
       </Animated.View>
     </ReanimatedSwipeable>
@@ -71,11 +71,11 @@ export const AnotacoesInvalidasCard = memo(function AnotacoesInvalidasCard({
       <View style={s.header}>
         <IconWarning size={16} color={colors.warning} />
         <View style={s.headerTexts}>
-          <Text style={s.title}>Anotações inválidas</Text>
+          <Text style={s.title}>Valores que não fecham</Text>
           <Text style={s.subtitle}>
             {itens.length === 1
-              ? '1 item com anotação divergente'
-              : `${itens.length} itens com anotação divergente`}
+              ? 'A divisão anotada não bate com o valor de 1 compra'
+              : `A divisão anotada não bate com o valor de ${itens.length} compras`}
           </Text>
         </View>
       </View>

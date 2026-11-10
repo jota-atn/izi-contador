@@ -65,11 +65,11 @@ export const EdicoesOrfasCard = memo(function EdicoesOrfasCard({ itens }: Props)
       <View style={s.header}>
         <IconWarning size={16} color={colors.warning} />
         <View style={s.headerTexts}>
-          <Text style={s.title}>Edições divergentes</Text>
+          <Text style={s.title}>Ajustes que não se aplicam mais</Text>
           <Text style={s.subtitle}>
             {itens.length === 1
-              ? '1 edição não pôde ser aplicada — a anotação do Nubank mudou'
-              : `${itens.length} edições não puderam ser aplicadas — a anotação do Nubank mudou`}
+              ? 'Este item mudou ou sumiu da fatura, então seu ajuste nele ficou sem efeito'
+              : `${itens.length} itens mudaram ou sumiram da fatura, então seus ajustes neles ficaram sem efeito`}
           </Text>
         </View>
       </View>

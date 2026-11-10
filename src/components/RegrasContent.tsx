@@ -8,11 +8,12 @@ import { ThemeColors } from '../theme/tokens';
 
 interface Props {
   regras: RegrasAlocacao;
+  pessoas: string[];
   addRegra: (keyword: string, pessoa: string) => void;
   removeRegra: (keyword: string) => void;
 }
 
-export function RegrasContent({ regras, addRegra, removeRegra }: Props) {
+export function RegrasContent({ regras, pessoas, addRegra, removeRegra }: Props) {
   const { colors } = useTheme();
   const s = useMemo(() => createStyles(colors), [colors]);
   const [keyword, setKeyword] = useState('');
@@ -33,10 +34,9 @@ export function RegrasContent({ regras, addRegra, removeRegra }: Props) {
       keyboardShouldPersistTaps="handled"
     >
       <Text style={s.hint}>
-        Define que compras com certa palavra vão para uma pessoa específica. Tem prioridade menor
-        que o sufixo &ldquo;- Nome&rdquo; no título, mas decide o dono quando o item bate com uma
-        categoria (ex.: Almoço, Streaming) e não tem sufixo. Sem regra nesses casos, o item vai para
-        Não identificados.
+        Compras cujo nome contém a palavra vão sempre para a pessoa escolhida (ex.: NETFLIX →
+        Maria). Vale para os próximos meses e para as próximas parcelas. Se você anotar um nome na
+        compra pelo Nubank (&ldquo;- Nome&rdquo;), a anotação vence a regra.
       </Text>
 
       {Object.entries(regras).map(([kw, p]) => (
@@ -85,6 +85,22 @@ export function RegrasContent({ regras, addRegra, removeRegra }: Props) {
             <Text style={s.addBtnText}>+</Text>
           </TouchableOpacity>
         </View>
+        {pessoas.length > 0 && (
+          <View style={s.pessoasChips}>
+            {pessoas.map((p) => {
+              const ativo = pessoa.trim().toUpperCase() === p.toUpperCase();
+              return (
+                <TouchableOpacity
+                  key={p}
+                  style={[s.pessoaChip, ativo && s.pessoaChipAtivo]}
+                  onPress={() => setPessoa(p)}
+                >
+                  <Text style={[s.pessoaChipText, ativo && s.pessoaChipTextAtivo]}>{p}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
       </View>
     </ScrollView>
   );
@@ -93,6 +109,18 @@ export function RegrasContent({ regras, addRegra, removeRegra }: Props) {
 function createStyles(c: ThemeColors) {
   return StyleSheet.create({
     scroll: { padding: 16, paddingBottom: 40 },
+    pessoasChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
+    pessoaChip: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 16,
+      backgroundColor: c.bgElevated2,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    pessoaChipAtivo: { backgroundColor: c.accentSurfaceBorder, borderColor: c.accent },
+    pessoaChipText: { color: c.textMuted, fontSize: 11, fontWeight: '700' },
+    pessoaChipTextAtivo: { color: c.accentTextOn },
     hint: {
       color: c.placeholder,
       fontSize: 12,

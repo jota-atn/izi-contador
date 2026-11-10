@@ -68,7 +68,7 @@ export function AutomacaoModal({
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={s.root}>
         <View style={s.header}>
-          <Text style={s.headerTitle}>Automação</Text>
+          <Text style={s.headerTitle}>Regras automáticas</Text>
           <TouchableOpacity onPress={onClose} style={s.closeBtn}>
             <Text style={s.closeBtnText}>Fechar</Text>
           </TouchableOpacity>
@@ -97,7 +97,12 @@ export function AutomacaoModal({
           />
         )}
         {tab === 'regras' && (
-          <RegrasContent regras={regras} addRegra={addRegra} removeRegra={removeRegra} />
+          <RegrasContent
+            regras={regras}
+            pessoas={pessoas}
+            addRegra={addRegra}
+            removeRegra={removeRegra}
+          />
         )}
         {tab === 'assinaturas' && (
           <AssinaturasContent
