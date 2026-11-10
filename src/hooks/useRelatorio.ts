@@ -6,6 +6,8 @@ import { Categorias } from '../config/categorias';
 import { RegrasAlocacao } from '../config/regrasAlocacao';
 import { Assinatura } from '../config/assinaturas';
 
+export type ResultadoSync = { ok: true } | { ok: false; message: string };
+
 type State =
   | { status: 'idle' }
   | { status: 'loading' }
@@ -23,6 +25,9 @@ export function useRelatorio(
   prefsLoaded: boolean,
 ) {
   const [state, setState] = useState<State>({ status: 'idle' });
+  // depois da 1ª sincronização bem-sucedida, ressincronizar não troca a tela por
+  // "carregando"/erro — a fatura continua na tela e o erro volta pra quem chamou
+  const temDadosRef = useRef(false);
 
   // refs evitam que mudanças nessas deps causem re-fetch
   const categoriasRef = useRef(categorias);
@@ -43,21 +48,28 @@ export function useRelatorio(
     ownerRef.current = ownerName;
   }, [ownerName]);
 
-  const carregar = useCallback(async () => {
-    setState({ status: 'loading' });
+  // troca de conta: a próxima sincronização volta a mostrar a tela de carregamento
+  useEffect(() => {
+    if (authStatus !== 'authenticated') temDadosRef.current = false;
+  }, [authStatus]);
+
+  const carregar = useCallback(async (): Promise<ResultadoSync> => {
+    if (!temDadosRef.current) setState({ status: 'loading' });
+
+    const falhar = (message: string): ResultadoSync => {
+      if (!temDadosRef.current) setState({ status: 'error', message });
+      return { ok: false, message };
+    };
 
     const token = await getAccessToken();
     if (!token) {
       setState({ status: 'auth_expired' });
-      return;
+      return { ok: false, message: 'Sessão expirada.' };
     }
 
     try {
       const messageId = await findLatestFaturaMessage(token);
-      if (!messageId) {
-        setState({ status: 'error', message: 'Nenhum extrato encontrado no e-mail.' });
-        return;
-      }
+      if (!messageId) return falhar('Nenhum extrato encontrado no e-mail.');
 
       const csvText = await downloadCsvAttachment(token, messageId);
       const data = parseFatura(
@@ -67,13 +79,15 @@ export function useRelatorio(
         regrasRef.current,
         assinaturasRef.current,
       );
+      temDadosRef.current = true;
       setState({ status: 'success', data });
+      return { ok: true };
     } catch (err: any) {
       if (err?.status === 401) {
         setState({ status: 'auth_expired' });
-      } else {
-        setState({ status: 'error', message: err?.message ?? 'Erro ao carregar fatura.' });
+        return { ok: false, message: 'Sessão expirada.' };
       }
+      return falhar(err?.message ?? 'Erro ao carregar fatura.');
     }
   }, [getAccessToken]);
 
