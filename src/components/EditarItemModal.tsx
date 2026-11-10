@@ -17,6 +17,7 @@ import { IconCheck } from './icons/IconCheck';
 import { IconClose } from './icons/IconClose';
 import { IconSplit } from './icons/IconSplit';
 import { IconWarning } from './icons/IconWarning';
+import { PressableEscala } from './anim/PressableEscala';
 import { useTheme } from '../hooks/useTheme';
 import { ThemeColors } from '../theme/tokens';
 
@@ -236,9 +237,9 @@ export function EditarItemModal({
             <TouchableOpacity style={s.btnDeletar} onPress={handleDeletar}>
               <Text style={s.btnDeletarText}>Remover</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={s.btnSalvar} onPress={handleSalvar}>
+            <PressableEscala style={s.btnSalvar} onPress={handleSalvar}>
               <Text style={s.btnSalvarText}>Salvar</Text>
-            </TouchableOpacity>
+            </PressableEscala>
           </View>
         </View>
       </SafeAreaView>

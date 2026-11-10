@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { IconWarning } from './icons/IconWarning';
+import { PressableEscala } from './anim/PressableEscala';
 import { useTheme } from '../hooks/useTheme';
 import { ThemeColors } from '../theme/tokens';
 
@@ -36,12 +37,12 @@ export function NovaVersaoFaturaCard({
         fatura, você recebe um aviso.
       </Text>
       <View style={s.botoes}>
-        <TouchableOpacity style={s.btnSec} onPress={onDepois} activeOpacity={0.8}>
+        <PressableEscala style={s.btnSec} onPress={onDepois}>
           <Text style={s.btnSecText}>Agora não</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={s.btnPri} onPress={onAtualizar} activeOpacity={0.8}>
+        </PressableEscala>
+        <PressableEscala style={s.btnPri} onPress={onAtualizar}>
           <Text style={s.btnPriText}>Atualizar</Text>
-        </TouchableOpacity>
+        </PressableEscala>
       </View>
       <TouchableOpacity
         onPress={onDescartarEdicoes}

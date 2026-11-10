@@ -29,6 +29,7 @@ import { SEM_CATEGORIA } from '../parser/parseFatura';
 import { IconClose } from './icons/IconClose';
 import { IconCheck } from './icons/IconCheck';
 import { BarraResumo, SliderPercentual, corPessoa } from './BarraPercentual';
+import { PressableEscala } from './anim/PressableEscala';
 import { useTheme } from '../hooks/useTheme';
 import { ThemeColors } from '../theme/tokens';
 
@@ -418,13 +419,12 @@ export function DividirItemModal({
                 <Text style={s.btnRemoverText}>Desfazer divisão</Text>
               </TouchableOpacity>
             )}
-            <TouchableOpacity
+            <PressableEscala
               style={[s.btnSalvar, resultado.erro !== null && s.btnDesabilitado]}
               onPress={handleSalvar}
-              activeOpacity={resultado.erro ? 1 : 0.8}
             >
               <Text style={s.btnSalvarText}>Salvar divisão</Text>
-            </TouchableOpacity>
+            </PressableEscala>
           </View>
         </SafeAreaView>
       </GestureHandlerRootView>
