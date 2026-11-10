@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   ScrollView,
@@ -21,11 +21,14 @@ import {
   dividirIgual,
   inferirFormulario,
   parseNumero,
+  ajustarPercentuais,
+  entrarNaDivisao,
+  fecharCem,
 } from '../utils/calcularDivisao';
 import { SEM_CATEGORIA } from '../parser/parseFatura';
 import { IconClose } from './icons/IconClose';
 import { IconCheck } from './icons/IconCheck';
-import { BarraPercentual, corPessoa } from './BarraPercentual';
+import { BarraResumo, SliderPercentual, corPessoa } from './BarraPercentual';
 import { useTheme } from '../hooks/useTheme';
 import { ThemeColors } from '../theme/tokens';
 
@@ -50,7 +53,8 @@ const MODOS: { key: ModoDivisao; label: string }[] = [
 
 const DICA: Record<ModoDivisao, string> = {
   igual: 'Toque nas pessoas que participaram. O valor é dividido igualmente entre elas.',
-  percentual: 'Defina quanto por cento cada pessoa paga. A soma precisa dar 100%.',
+  percentual:
+    'Arraste ou digite a % de cada pessoa. Os outros se ajustam sozinhos pra fechar 100%, sem mexer em quem você já ajustou.',
   valor: 'Informe quanto cada pessoa paga. O que sobrar fica com o dono da compra.',
 };
 
@@ -73,7 +77,10 @@ export function DividirItemModal({
   const kbHeight = useKeyboardHeight();
   const [modo, setModo] = useState<ModoDivisao>('igual');
   const [participantes, setParticipantes] = useState<Participante[]>([]);
-  const [pctManual, setPctManual] = useState(false);
+  // quando cada pessoa teve a % mexida por último (0 = nunca) — define quem absorve
+  // a diferença ao ajustar outra pessoa: primeiro quem nunca foi mexido
+  const [toques, setToques] = useState<Record<string, number>>({});
+  const contadorToqueRef = useRef(0);
   const [novoNome, setNovoNome] = useState('');
   const [digitandoNome, setDigitandoNome] = useState(false);
 
@@ -84,7 +91,7 @@ export function DividirItemModal({
     if (!item) return;
     setNovoNome('');
     setDigitandoNome(false);
-    setPctManual(false);
+    setToques({});
     if (divisaoExistente && divisaoExistente.shares.length > 0) {
       const f = inferirFormulario(item.valor, donoAtual, divisaoExistente.shares);
       setModo(f.modo);
@@ -97,17 +104,6 @@ export function DividirItemModal({
       );
     }
   }, [item, divisaoExistente, donoAtual, donoReal, preSelecionar]);
-
-  // porcentagem começa distribuída igualmente e se reajusta ao entrar/sair alguém,
-  // até a pessoa digitar um percentual à mão
-  useEffect(() => {
-    if (modo !== 'percentual' || pctManual) return;
-    const partes = dividirIgual(100, participantes.length);
-    setParticipantes((prev) => {
-      const next = prev.map((p, i) => ({ ...p, entrada: pctTexto(partes[i]) }));
-      return next.every((p, i) => p.entrada === prev[i].entrada) ? prev : next;
-    });
-  }, [modo, pctManual, participantes.length]);
 
   const resultado = useMemo(
     () => (item ? calcularDivisao(item.valor, donoAtual, participantes, modo) : null),
@@ -124,20 +120,77 @@ export function DividirItemModal({
   const extras = participantes.map((p) => p.pessoa).filter((p) => !opcoes.includes(p));
   const valorDe = (pessoa: string) => resultado.valores.find((v) => v.pessoa === pessoa)?.valor;
 
+  const pctsDe = (lista: Participante[]) =>
+    lista.map((p) => {
+      const v = parseNumero(p.entrada);
+      return isNaN(v) ? 0 : v;
+    });
+  const ordemDe = (lista: Participante[], t = toques) => lista.map((p) => t[p.pessoa] ?? 0);
+  const comPcts = (lista: Participante[], pcts: number[]) =>
+    lista.map((p, i) => ({ ...p, entrada: pctTexto(pcts[i]) }));
+
+  function distribuirIgual() {
+    setToques({});
+    setParticipantes((prev) => comPcts(prev, dividirIgual(100, prev.length)));
+  }
+
   function trocarModo(m: ModoDivisao) {
     if (m === modo) return;
     haptic.light();
     setModo(m);
-    setPctManual(false);
-    setParticipantes((prev) => prev.map((p) => ({ ...p, entrada: '' })));
+    setToques({});
+    setParticipantes((prev) =>
+      m === 'percentual'
+        ? comPcts(prev, dividirIgual(100, prev.length))
+        : prev.map((p) => ({ ...p, entrada: '' })),
+    );
+  }
+
+  // entrar/sair da divisão no modo %: quem entra divide por igual com quem não foi
+  // ajustado; quem sai devolve a parte pra eles — o que você já ajustou fica
+  function adicionarParticipante(pessoa: string) {
+    const lista = [...participantes, { pessoa, entrada: '0' }];
+    setParticipantes(
+      modo === 'percentual'
+        ? comPcts(lista, entrarNaDivisao(pctsDe(lista), ordemDe(lista)))
+        : lista,
+    );
+  }
+
+  function removerParticipante(pessoa: string) {
+    const lista = participantes.filter((p) => p.pessoa !== pessoa);
+    const { [pessoa]: _, ...resto } = toques;
+    setToques(resto);
+    setParticipantes(
+      modo === 'percentual' && lista.length > 0
+        ? comPcts(lista, fecharCem(pctsDe(lista), ordemDe(lista, resto)))
+        : lista,
+    );
   }
 
   function togglePessoa(pessoa: string) {
     haptic.light();
-    setParticipantes((prev) =>
-      prev.some((p) => p.pessoa === pessoa)
-        ? prev.filter((p) => p.pessoa !== pessoa)
-        : [...prev, { pessoa, entrada: '' }],
+    if (participantes.some((p) => p.pessoa === pessoa)) removerParticipante(pessoa);
+    else adicionarParticipante(pessoa);
+  }
+
+  // muda a % de uma pessoa (arrastando ou digitando) e reajusta as outras
+  function mudarPct(pessoa: string, valor: number, textoDigitado?: string) {
+    contadorToqueRef.current += 1;
+    const t = { ...toques, [pessoa]: contadorToqueRef.current };
+    setToques(t);
+    const idx = participantes.findIndex((p) => p.pessoa === pessoa);
+    if (idx < 0) return;
+    const novos = ajustarPercentuais(
+      pctsDe(participantes),
+      idx,
+      isNaN(valor) ? 0 : valor,
+      ordemDe(participantes, t),
+    );
+    setParticipantes(
+      comPcts(participantes, novos).map((p, i) =>
+        i === idx && textoDigitado !== undefined ? { ...p, entrada: textoDigitado } : p,
+      ),
     );
   }
 
@@ -147,15 +200,16 @@ export function DividirItemModal({
       setDigitandoNome(false);
       return;
     }
-    if (!selecionados.has(nome)) {
-      setParticipantes((prev) => [...prev, { pessoa: nome, entrada: '' }]);
-    }
+    if (!selecionados.has(nome)) adicionarParticipante(nome);
     setNovoNome('');
     setDigitandoNome(false);
   }
 
   function mudarEntrada(pessoa: string, texto: string) {
-    if (modo === 'percentual') setPctManual(true);
+    if (modo === 'percentual') {
+      mudarPct(pessoa, parseNumero(texto), texto);
+      return;
+    }
     setParticipantes((prev) =>
       prev.map((p) => (p.pessoa === pessoa ? { ...p, entrada: texto } : p)),
     );
@@ -285,34 +339,22 @@ export function DividirItemModal({
               <>
                 <View style={s.resumoHeader}>
                   <Text style={s.label}>Quanto cada um paga</Text>
-                  {modo === 'percentual' && pctManual && (
-                    <TouchableOpacity onPress={() => setPctManual(false)}>
+                  {modo === 'percentual' && Object.keys(toques).length > 0 && (
+                    <TouchableOpacity onPress={distribuirIgual}>
                       <Text style={s.linkText}>Distribuir igual</Text>
                     </TouchableOpacity>
                   )}
                 </View>
                 {modo === 'percentual' && linhas.length > 1 && (
-                  <BarraPercentual
-                    nomes={linhas.map((p) => (p.pessoa === SEM_CATEGORIA ? nomeDono : p.pessoa))}
-                    percentuais={linhas.map((p) => {
-                      const v = parseNumero(p.entrada);
-                      return isNaN(v) ? 0 : v;
-                    })}
-                    onChange={(pcts) => {
-                      setPctManual(true);
-                      setParticipantes((prev) =>
-                        prev.map((p, i) => ({ ...p, entrada: pctTexto(pcts[i]) })),
-                      );
-                    }}
-                  />
+                  <BarraResumo percentuais={pctsDe(linhas)} />
                 )}
                 <View style={s.resumo}>
                   {linhas.map((p, idx) => {
                     const ehRestante = modo === 'valor' && p.pessoa === donoAtual;
                     const editavel = modo !== 'igual' && !ehRestante;
                     const valor = valorDe(p.pessoa);
-                    return (
-                      <View key={p.pessoa} style={s.linha}>
+                    const linha = (
+                      <View style={s.linha}>
                         {modo === 'percentual' && (
                           <View style={[s.corDot, { backgroundColor: corPessoa(idx) }]} />
                         )}
@@ -339,6 +381,20 @@ export function DividirItemModal({
                           <Text style={s.linhaValor}>{valor !== undefined ? fmt(valor) : '—'}</Text>
                         )}
                         {ehRestante && <Text style={s.linhaValor}>{fmt(valor ?? 0)}</Text>}
+                      </View>
+                    );
+                    if (modo !== 'percentual' || linhas.length < 2) {
+                      return <View key={p.pessoa}>{linha}</View>;
+                    }
+                    const pct = parseNumero(p.entrada);
+                    return (
+                      <View key={p.pessoa} style={s.linhaPct}>
+                        {linha}
+                        <SliderPercentual
+                          valor={isNaN(pct) ? 0 : pct}
+                          cor={corPessoa(idx)}
+                          onChange={(v) => mudarPct(p.pessoa, v)}
+                        />
                       </View>
                     );
                   })}
@@ -485,6 +541,7 @@ function createStyles(c: ThemeColors) {
       paddingVertical: 8,
       minHeight: 44,
     },
+    linhaPct: { paddingBottom: 6 },
     corDot: { width: 8, height: 8, borderRadius: 4 },
     linhaNome: { flex: 1, color: c.textValue, fontSize: 13, fontWeight: '700' },
     linhaValor: {

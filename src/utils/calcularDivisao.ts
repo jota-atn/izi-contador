@@ -137,20 +137,94 @@ export function inferirFormulario(
   };
 }
 
-// move a fronteira entre a pessoa `i` e a `i + 1`, mantendo as outras como estão;
-// passos de 1% enquanto arrasta (o campo de texto aceita decimais)
-export function moverFronteira(base: number[], i: number, deltaPct: number): number[] {
-  // pontos encostados (alguém com 0%): o ponto de cima não consegue ir na direção
-  // da pessoa zerada — passa o arrasto pro vizinho, senão o ponto fica travado
-  let j = i;
-  if (deltaPct < 0) while (j > 0 && base[j] === 0) j--;
-  if (deltaPct > 0) while (j < base.length - 2 && base[j + 1] === 0) j++;
-  const inicio = base.slice(0, j).reduce((a, b) => a + b, 0);
-  const fim = inicio + base[j] + base[j + 1];
-  const atual = inicio + base[j];
-  const nova = Math.min(fim, Math.max(inicio, Math.round(atual + deltaPct)));
-  const next = [...base];
-  next[j] = Math.round((nova - inicio) * 100) / 100;
-  next[j + 1] = Math.round((fim - nova) * 100) / 100;
-  return next;
+// distribui `quantia` (centésimos de %, inteiro) entre os índices, proporcional aos pesos
+// (ou igual, se todos os pesos forem 0), pelo método do maior resto — a soma fecha exata
+function repartir(quantia: number, idxs: number[], pesos: number[]): Map<number, number> {
+  const W = idxs.reduce((a, k) => a + pesos[k], 0);
+  const brutos = idxs.map((k) => (W > 0 ? (quantia * pesos[k]) / W : quantia / idxs.length));
+  const base = brutos.map(Math.floor);
+  let sobra = quantia - base.reduce((a, b) => a + b, 0);
+  const ordem = brutos
+    .map((b, j) => ({ j, frac: b - Math.floor(b) }))
+    .sort((x, y) => y.frac - x.frac);
+  for (const { j } of ordem) {
+    if (sobra <= 0) break;
+    base[j] += 1;
+    sobra -= 1;
+  }
+  return new Map(idxs.map((k, j) => [k, base[j]]));
+}
+
+// faz os índices `outros` somarem `alvo` (centésimos), mexendo primeiro em quem nunca foi
+// tocado e depois em quem foi tocado há mais tempo (ordemToque menor = mais antigo; 0 = nunca)
+function fecharOutros(v: number[], outros: number[], alvo: number, ordemToque: number[]): void {
+  let delta = alvo - outros.reduce((a, k) => a + v[k], 0);
+  if (delta === 0 || outros.length === 0) return;
+  const grupos: number[][] = [];
+  for (const k of [...outros].sort((a, b) => ordemToque[a] - ordemToque[b])) {
+    const g = grupos[grupos.length - 1];
+    if (g && ordemToque[g[0]] === ordemToque[k]) g.push(k);
+    else grupos.push([k]);
+  }
+  if (delta > 0) {
+    // sobrou: vai todo pro grupo mais antigo
+    const ganho = repartir(delta, grupos[0], v);
+    for (const [k, g] of ganho) v[k] += g;
+    return;
+  }
+  // faltou: tira do grupo mais antigo até zerar, depois do próximo
+  for (const g of grupos) {
+    if (delta === 0) break;
+    const disponivel = g.reduce((a, k) => a + v[k], 0);
+    const tirar = Math.min(-delta, disponivel);
+    if (tirar <= 0) continue;
+    const perda = repartir(tirar, g, v);
+    for (const [k, p] of perda) v[k] -= p;
+    delta += tirar;
+  }
+}
+
+const paraCent = (p: number) => Math.round((isNaN(p) ? 0 : p) * 100);
+
+// coloca a pessoa `i` em `novo`% e reajusta as outras pra soma continuar 100%
+export function ajustarPercentuais(
+  pcts: number[],
+  i: number,
+  novo: number,
+  ordemToque: number[],
+): number[] {
+  const v = pcts.map(paraCent);
+  v[i] = Math.min(10000, Math.max(0, paraCent(novo)));
+  const outros = v.map((_, k) => k).filter((k) => k !== i);
+  fecharOutros(v, outros, 10000 - v[i], ordemToque);
+  return v.map((c) => c / 100);
+}
+
+// fecha 100% depois de alguém entrar/sair da divisão, sem mexer no que foi ajustado por último
+export function fecharCem(pcts: number[], ordemToque: number[]): number[] {
+  const v = pcts.map(paraCent);
+  fecharOutros(
+    v,
+    v.map((_, k) => k),
+    10000,
+    ordemToque,
+  );
+  return v.map((c) => c / 100);
+}
+
+// alguém entrou na divisão (último índice, nunca tocado): divide por igual com os outros
+// não ajustados o que eles têm juntos; se todo mundo já foi ajustado, entra com a parte
+// "justa" (100/n) tirada de quem foi ajustado há mais tempo
+export function entrarNaDivisao(pcts: number[], ordemToque: number[]): number[] {
+  const n = pcts.length;
+  const livres = pcts.map((_, k) => k).filter((k) => ordemToque[k] === 0);
+  const fixos = pcts.map((_, k) => k).filter((k) => ordemToque[k] !== 0);
+  const pool = 10000 - fixos.reduce((a, k) => a + paraCent(pcts[k]), 0);
+  if (pool > 0 && livres.length > 0) {
+    const partes = dividirIgual(pool / 100, livres.length);
+    const v = [...pcts];
+    livres.forEach((k, j) => (v[k] = partes[j]));
+    return v;
+  }
+  return ajustarPercentuais(pcts, n - 1, Math.round(10000 / n) / 100, ordemToque);
 }

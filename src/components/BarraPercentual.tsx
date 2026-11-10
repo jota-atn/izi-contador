@@ -1,155 +1,133 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { CHART_COLORS } from '../utils/chartColors';
 import { haptic } from '../utils/haptic';
-import { moverFronteira } from '../utils/calcularDivisao';
 import { useTheme } from '../hooks/useTheme';
 import { ThemeColors } from '../theme/tokens';
 
-interface Props {
-  nomes: string[];
-  percentuais: number[]; // um por pessoa, somando 100
-  onChange: (percentuais: number[]) => void;
-}
-
-const ALTURA = 36;
-const PONTO = 26;
-
 export const corPessoa = (idx: number) => CHART_COLORS[idx % CHART_COLORS.length];
 
-export function BarraPercentual({ nomes, percentuais, onChange }: Props) {
+const PONTO = 24;
+const TRILHO = 6;
+
+// barra fina com a divisão inteira, só pra visualizar (as outras pessoas se ajustando
+// enquanto você arrasta uma delas)
+export function BarraResumo({ percentuais }: { percentuais: number[] }) {
+  const { colors } = useTheme();
+  const s = useMemo(() => createStyles(colors), [colors]);
+  return (
+    <View style={s.resumo}>
+      {percentuais.map((p, i) => (
+        <View key={i} style={{ flex: Math.max(p, 0.0001), backgroundColor: corPessoa(i) }} />
+      ))}
+    </View>
+  );
+}
+
+interface SliderProps {
+  valor: number; // 0–100
+  cor: string;
+  onChange: (valor: number) => void;
+}
+
+// controle de uma pessoa: arrastar ou tocar no trilho define a % dela (passos de 1%);
+// quem chama reajusta as outras pessoas
+export function SliderPercentual({ valor, cor, onChange }: SliderProps) {
   const { colors } = useTheme();
   const s = useMemo(() => createStyles(colors), [colors]);
   const [largura, setLargura] = useState(0);
-  // o gesto é criado uma vez por quantidade de pessoas e lê tudo por ref — recriar o
-  // objeto Gesture a cada render (que acontece a cada passo do arrasto) cancelaria o gesto
-  const baseRef = useRef<number[]>(percentuais);
-  const ultimoRef = useRef<number[]>(percentuais);
-  const atualRef = useRef(percentuais);
+  // o gesto é criado uma vez e lê tudo por ref — recriar o objeto Gesture a cada render
+  // (que acontece a cada passo do arrasto) cancelaria o gesto no meio
   const larguraRef = useRef(0);
   const onChangeRef = useRef(onChange);
+  const ultimoRef = useRef(valor);
   useEffect(() => {
-    atualRef.current = percentuais;
-    onChangeRef.current = onChange;
     larguraRef.current = largura;
+    onChangeRef.current = onChange;
   });
 
-  const fronteiras = percentuais
-    .slice(0, -1)
-    .map((_, i) => percentuais.slice(0, i + 1).reduce((a, b) => a + b, 0));
-
-  const n = percentuais.length;
-  // refs só são lidos dentro dos callbacks do gesto (durante o arrasto), nunca no render
+  // refs só são lidos dentro dos callbacks do gesto, nunca no render; useState com
+  // inicializador garante um objeto Gesture estável sem depender de memoização
   /* eslint-disable react-hooks/refs */
-  const gestos = useMemo(
-    () =>
-      Array.from({ length: Math.max(n - 1, 0) }, (_, i) =>
-        Gesture.Pan()
-          .runOnJS(true)
-          .hitSlop({ horizontal: 12, vertical: 16 })
-          // ganha do ScrollView vertical assim que o dedo anda um pouco pro lado
-          .activeOffsetX([-4, 4])
-          .onBegin(() => {
-            baseRef.current = atualRef.current;
-            ultimoRef.current = atualRef.current;
-            haptic.light();
-          })
-          .onUpdate((e) => {
-            const w = larguraRef.current;
-            if (w <= 0) return;
-            const next = moverFronteira(baseRef.current, i, (e.translationX / w) * 100);
-            const antes = ultimoRef.current;
-            if (next.every((v, k) => v === antes[k])) return;
-            // vibra de leve a cada 10% pra dar noção de escala sem olhar os números
-            const cruzou = next.some((v, k) => Math.floor(v / 10) !== Math.floor(antes[k] / 10));
-            if (cruzou) haptic.light();
-            ultimoRef.current = next;
-            onChangeRef.current(next);
-          }),
-      ),
-    [n],
-  );
+  const [gesto] = useState(() => {
+    const aplicar = (x: number, inicio: boolean) => {
+      const w = larguraRef.current;
+      if (w <= 0) return;
+      const v = Math.round(Math.min(100, Math.max(0, ((x - PONTO / 2) / w) * 100)));
+      if (!inicio && v === ultimoRef.current) return;
+      // vibra de leve a cada 10% pra dar noção de escala sem olhar os números
+      if (inicio || Math.floor(v / 10) !== Math.floor(ultimoRef.current / 10)) haptic.light();
+      ultimoRef.current = v;
+      onChangeRef.current(v);
+    };
+    const pan = Gesture.Pan()
+      .runOnJS(true)
+      // ganha do ScrollView vertical assim que o dedo anda um pouco pro lado
+      .activeOffsetX([-4, 4])
+      .failOffsetY([-14, 14])
+      .onStart((e) => aplicar(e.x, true))
+      .onUpdate((e) => aplicar(e.x, false));
+    const tap = Gesture.Tap()
+      .runOnJS(true)
+      .onEnd((e) => aplicar(e.x, true));
+    return Gesture.Race(pan, tap);
+  });
   /* eslint-enable react-hooks/refs */
 
+  const pos = (Math.min(100, Math.max(0, valor)) / 100) * largura;
+
   return (
-    <View style={s.wrap}>
-      <View style={s.track} onLayout={(e) => setLargura(e.nativeEvent.layout.width)}>
-        {percentuais.map((p, i) => (
-          <View
-            key={nomes[i]}
-            style={[
-              s.segmento,
-              { flex: Math.max(p, 0.0001), backgroundColor: corPessoa(i) },
-              i === 0 && s.primeiro,
-              i === percentuais.length - 1 && s.ultimo,
-            ]}
-          >
-            {p >= 12 && (
-              <Text style={s.segTexto} numberOfLines={1}>
-                {Math.round(p)}%
-              </Text>
-            )}
+    <GestureDetector gesture={gesto}>
+      <View
+        style={s.area}
+        onLayout={(e) => setLargura(Math.max(0, e.nativeEvent.layout.width - PONTO))}
+        hitSlop={{ top: 8, bottom: 8 }}
+      >
+        <View style={s.trilho}>
+          <View style={[s.preenchido, { width: pos, backgroundColor: cor }]} />
+        </View>
+        {largura > 0 && (
+          <View style={[s.ponto, { left: pos, borderColor: cor }]}>
+            <View style={[s.pontoMiolo, { backgroundColor: cor }]} />
           </View>
-        ))}
-        {largura > 0 &&
-          gestos.length === fronteiras.length &&
-          fronteiras.map((f, i) => (
-            <GestureDetector key={`h-${i}`} gesture={gestos[i]}>
-              <View style={[s.ponto, { left: (f / 100) * largura - PONTO / 2 }]}>
-                <View style={s.pontoMiolo} />
-              </View>
-            </GestureDetector>
-          ))}
+        )}
       </View>
-      <View style={s.legenda}>
-        {nomes.map((n, i) => (
-          <View key={n} style={s.legItem}>
-            <View style={[s.legDot, { backgroundColor: corPessoa(i) }]} />
-            <Text style={s.legTexto} numberOfLines={1}>
-              {n}
-            </Text>
-          </View>
-        ))}
-      </View>
-      {nomes.length > 1 && <Text style={s.dica}>Arraste os pontos para ajustar</Text>}
-    </View>
+    </GestureDetector>
   );
 }
 
 function createStyles(c: ThemeColors) {
   return StyleSheet.create({
-    wrap: { gap: 10, marginTop: 4 },
-    track: {
-      height: ALTURA,
+    resumo: {
       flexDirection: 'row',
-      borderRadius: 10,
+      height: 8,
+      borderRadius: 4,
+      overflow: 'hidden',
+      backgroundColor: c.bgElevated2,
+      marginTop: 2,
+    },
+    area: { height: PONTO + 8, justifyContent: 'center' },
+    trilho: {
+      height: TRILHO,
+      borderRadius: TRILHO / 2,
       backgroundColor: c.bgElevated2,
       marginHorizontal: PONTO / 2,
+      overflow: 'hidden',
     },
-    segmento: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-    primeiro: { borderTopLeftRadius: 10, borderBottomLeftRadius: 10 },
-    ultimo: { borderTopRightRadius: 10, borderBottomRightRadius: 10 },
-    // branco fixo — sobre as cores categóricas nos dois temas
-    segTexto: { color: '#fff', fontSize: 11, fontWeight: '800' },
+    preenchido: { height: TRILHO },
     ponto: {
       position: 'absolute',
-      top: (ALTURA - PONTO) / 2,
+      top: 4,
       width: PONTO,
       height: PONTO,
       borderRadius: PONTO / 2,
-      backgroundColor: '#fff',
-      borderWidth: 2,
-      borderColor: c.bg,
+      backgroundColor: c.bg,
+      borderWidth: 3,
       alignItems: 'center',
       justifyContent: 'center',
-      elevation: 4,
+      elevation: 3,
     },
-    pontoMiolo: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent },
-    legenda: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingHorizontal: 4 },
-    legItem: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '45%' },
-    legDot: { width: 8, height: 8, borderRadius: 4 },
-    legTexto: { color: c.textMuted, fontSize: 11, fontWeight: '700' },
-    dica: { color: c.placeholder, fontSize: 10, fontWeight: '600', textAlign: 'center' },
+    pontoMiolo: { width: 6, height: 6, borderRadius: 3 },
   });
 }
