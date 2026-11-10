@@ -186,6 +186,22 @@ export const PersonCard = memo(function PersonCard({
                   </View>
                 </TouchableOpacity>
               ))}
+            <View style={s.bodyFooter}>
+              <Text style={s.dica}>Toque num item para editar ou dividir</Text>
+              <TouchableOpacity
+                style={[s.btnPago, pago && s.btnPagoAtivo]}
+                onPress={() => {
+                  haptic.success();
+                  onTogglePago(mes, pessoa.dono);
+                }}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
+                <IconCheck size={11} color={pago ? colors.warning : colors.success} />
+                <Text style={[s.btnPagoText, pago && s.btnPagoTextAtivo]}>
+                  {pago ? 'Desmarcar' : 'Marcar pago'}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </Animated.View>
         )}
       </Animated.View>
@@ -307,6 +323,31 @@ function createStyles(c: ThemeColors) {
       paddingVertical: 4,
       borderRadius: 6,
     },
+    bodyFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
+      marginTop: 4,
+      paddingTop: 12,
+      borderTopWidth: 1,
+      borderTopColor: c.border,
+    },
+    dica: { flex: 1, color: c.placeholder, fontSize: 10, fontWeight: '600' },
+    btnPago: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 10,
+      backgroundColor: c.successSurface,
+      borderWidth: 1,
+      borderColor: c.successBorder,
+    },
+    btnPagoAtivo: { backgroundColor: c.warningSurface, borderColor: c.warningBorder },
+    btnPagoText: { color: c.success, fontSize: 11, fontWeight: '800' },
+    btnPagoTextAtivo: { color: c.warning },
     badgeText: { color: c.textMuted, fontFamily: 'monospace', fontSize: 11, fontWeight: '700' },
   });
 }

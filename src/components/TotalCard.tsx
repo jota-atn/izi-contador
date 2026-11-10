@@ -149,7 +149,7 @@ export const TotalCard = memo(function TotalCard({
               )}
               {onPagarFatura && (
                 <TouchableOpacity style={s.btnPagar} onPress={onPagarFatura} activeOpacity={0.8}>
-                  <Text style={s.btnPagarText}>Pagar fatura</Text>
+                  <Text style={s.btnPagarText}>Marcar tudo pago</Text>
                 </TouchableOpacity>
               )}
             </View>
