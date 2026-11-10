@@ -84,26 +84,20 @@ export function EditarItemModal({
     onClose();
   }
 
+  // sem confirmação: o App mostra um aviso com "Desfazer" logo em seguida
   function handleDeletar() {
-    Alert.alert('Deletar item', `Remover "${item!.descricao}" da fatura?`, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Deletar',
-        style: 'destructive',
-        onPress: () => {
-          haptic.warning();
-          onDeletar();
-          onClose();
-        },
-      },
-    ]);
+    haptic.warning();
+    onDeletar();
+    onClose();
   }
 
   function handleDividir() {
-    if (item!.editado) {
+    // parte de uma divisão que foi movida/renomeada depois: a edição está presa à parte,
+    // não ao item original — editar a divisão por aqui perderia esse ajuste sem aviso
+    if (item!.editado && item!.origemDivisao) {
       Alert.alert(
-        'Restaure a edição primeiro',
-        'Este item já foi reatribuído ou renomeado no app. Restaure a edição original (menu → Edições deste mês) antes de dividir.',
+        'Desfaça a edição primeiro',
+        'Esta parte da divisão foi movida ou renomeada. Desfaça essa edição em Menu → Alterações deste mês para mudar a divisão.',
       );
       return;
     }
@@ -190,7 +184,7 @@ export function EditarItemModal({
               <View style={s.aviso}>
                 <IconWarning size={13} color={colors.pending} />
                 <Text style={s.avisoText}>
-                  Novos nomes não são reconhecidos pelo parser. Use com cuidado.
+                  Essa pessoa ainda não aparece na fatura e vai ganhar um card só dela.
                 </Text>
               </View>
             </View>
@@ -229,7 +223,7 @@ export function EditarItemModal({
           </TouchableOpacity>
           <View style={s.footerRow}>
             <TouchableOpacity style={s.btnDeletar} onPress={handleDeletar}>
-              <Text style={s.btnDeletarText}>Deletar item</Text>
+              <Text style={s.btnDeletarText}>Remover</Text>
             </TouchableOpacity>
             <TouchableOpacity style={s.btnSalvar} onPress={handleSalvar}>
               <Text style={s.btnSalvarText}>Salvar</Text>

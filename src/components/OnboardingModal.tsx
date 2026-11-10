@@ -191,7 +191,7 @@ function SlideEditar() {
         <StepItem n="2" text="Use 'Dividir compra' pra separar entre várias pessoas" />
         <StepItem n="3" text="Marque 'sempre atribuir' pra criar uma regra automática" />
       </View>
-      <Text style={s.hint}>Veja tudo em Menu ⋮ › Edições deste mês</Text>
+      <Text style={s.hint}>Veja tudo em Menu ⋮ › Alterações deste mês</Text>
     </View>
   );
 }

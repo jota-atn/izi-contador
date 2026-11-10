@@ -2,7 +2,8 @@ import { useMemo } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Edicao, EdicaoKey } from '../storage/edicoesFatura';
-import { descreverEdicao } from '../utils/descreverEdicao';
+import { DivisaoItem } from '../storage/divisoesFatura';
+import { descreverDivisao, descreverEdicao } from '../utils/descreverEdicao';
 import { IconClose } from './icons/IconClose';
 import { useTheme } from '../hooks/useTheme';
 import { ThemeColors } from '../theme/tokens';
@@ -11,17 +12,29 @@ interface Props {
   visible: boolean;
   onClose: () => void;
   edicoes: Edicao[];
+  divisoes: DivisaoItem[];
   onRestaurar: (key: EdicaoKey) => void;
+  onDesfazerDivisao: (d: DivisaoItem) => void;
+  onRestaurarTudo: () => void;
 }
 
-export function EdicoesModal({ visible, onClose, edicoes, onRestaurar }: Props) {
+export function EdicoesModal({
+  visible,
+  onClose,
+  edicoes,
+  divisoes,
+  onRestaurar,
+  onDesfazerDivisao,
+  onRestaurarTudo,
+}: Props) {
+  const vazio = edicoes.length === 0 && divisoes.length === 0;
   const { colors } = useTheme();
   const s = useMemo(() => createStyles(colors), [colors]);
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={s.root}>
         <View style={s.header}>
-          <Text style={s.headerTitle}>Edições deste mês</Text>
+          <Text style={s.headerTitle}>Alterações deste mês</Text>
           <TouchableOpacity onPress={onClose} style={s.closeBtn}>
             <Text style={s.closeBtnText}>Fechar</Text>
           </TouchableOpacity>
@@ -29,8 +42,8 @@ export function EdicoesModal({ visible, onClose, edicoes, onRestaurar }: Props) 
 
         <ScrollView style={{ flex: 1 }} contentContainerStyle={s.scroll}>
           <Text style={s.hint}>
-            Itens reatribuídos, renomeados ou removidos no app neste mês. Restaurar volta o item ao
-            estado original da fatura.
+            Tudo que você mudou no app neste mês: itens movidos, renomeados, removidos ou divididos.
+            Desfazer volta o item como veio na fatura.
           </Text>
 
           {edicoes.map((ed) => (
@@ -54,12 +67,37 @@ export function EdicoesModal({ visible, onClose, edicoes, onRestaurar }: Props) 
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
                 <IconClose size={12} color={colors.accentLight} />
-                <Text style={s.restaurarText}>Restaurar</Text>
+                <Text style={s.restaurarText}>Desfazer</Text>
               </TouchableOpacity>
             </View>
           ))}
 
-          {edicoes.length === 0 && <Text style={s.empty}>Nenhuma edição feita neste mês.</Text>}
+          {divisoes.map((d) => (
+            <View key={`div|${d.item_desc}|${d.item_data}|${d.item_valor}`} style={s.row}>
+              <View style={s.rowInfo}>
+                <Text style={s.desc} numberOfLines={1}>
+                  {d.item_desc}
+                </Text>
+                <Text style={s.mudanca}>{descreverDivisao(d)}</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => onDesfazerDivisao(d)}
+                style={s.restaurarBtn}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <IconClose size={12} color={colors.accentLight} />
+                <Text style={s.restaurarText}>Desfazer</Text>
+              </TouchableOpacity>
+            </View>
+          ))}
+
+          {vazio && <Text style={s.empty}>Nenhuma alteração feita neste mês.</Text>}
+
+          {!vazio && (
+            <TouchableOpacity style={s.btnTudo} onPress={onRestaurarTudo} activeOpacity={0.8}>
+              <Text style={s.btnTudoText}>Restaurar fatura original</Text>
+            </TouchableOpacity>
+          )}
         </ScrollView>
       </SafeAreaView>
     </Modal>
@@ -122,6 +160,16 @@ function createStyles(c: ThemeColors) {
       borderColor: c.borderStrong,
     },
     restaurarText: { color: c.accentLight, fontSize: 11, fontWeight: '700' },
+    btnTudo: {
+      marginTop: 16,
+      paddingVertical: 13,
+      borderRadius: 14,
+      backgroundColor: c.dangerSurface,
+      borderWidth: 1,
+      borderColor: c.dangerBorder,
+      alignItems: 'center',
+    },
+    btnTudoText: { color: c.danger, fontSize: 13, fontWeight: '800' },
     empty: { color: c.borderStrong, fontSize: 13, textAlign: 'center', marginVertical: 24 },
   });
 }

@@ -16,8 +16,9 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 
-import { Gasto, RelatorioPessoa } from './src/types';
+import { Gasto, RelatorioFatura, RelatorioPessoa } from './src/types';
 import { DivisaoShare } from './src/storage/divisoesFatura';
+import { Edicao } from './src/storage/edicoesFatura';
 import { migrateDbAsync } from './src/storage/db';
 import { useGoogleAuth } from './src/auth/useGoogleAuth';
 import { useRelatorio } from './src/hooks/useRelatorio';
@@ -65,6 +66,10 @@ import { IconBarChart } from './src/components/icons/IconBarChart';
 import { IconSparkle } from './src/components/icons/IconSparkle';
 import { IconBell } from './src/components/icons/IconBell';
 import { ModalNotificacoes } from './src/components/ModalNotificacoes';
+import { Toast, ToastInfo } from './src/components/Toast';
+import { NovaVersaoFaturaCard } from './src/components/NovaVersaoFaturaCard';
+import { compararFaturas, resumirDiff } from './src/utils/compararFaturas';
+import { descartarAlteracoesMes } from './src/storage/descartarAlteracoes';
 import { OnboardingModal } from './src/components/OnboardingModal';
 import { useNotificacoes } from './src/hooks/useNotificacoes';
 import { useOnboarding } from './src/hooks/useOnboarding';
@@ -203,16 +208,31 @@ function AppContent() {
   const [showEdicoes, setShowEdicoes] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [itemEditando, setItemEditando] = useState<{ item: Gasto; donoAtual: string } | null>(null);
-  const [itemDividindo, setItemDividindo] = useState<{ item: Gasto; donoAtual: string } | null>(
-    null,
-  );
+  const [itemDividindo, setItemDividindo] = useState<{
+    item: Gasto;
+    donoAtual: string;
+    preSelecionar?: string;
+    // item que foi movido/renomeado no app: a edição é descartada ao salvar a divisão,
+    // porque a divisão é aplicada antes das edições e já define com quem cada parte fica
+    edicaoParaLimpar?: Edicao;
+  } | null>(null);
   const [pessoaQR, setPessoaQR] = useState<{ pessoa: RelatorioPessoa; mes: string } | null>(null);
   const [termoBusca, setTermoBusca] = useState('');
   const [activeTab, setActiveTab] = useState<'fatura' | 'stats' | 'bot'>('fatura');
   const [tabBarHeight, setTabBarHeight] = useState(0);
+  const [toast, setToast] = useState<ToastInfo | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const donoAtualRef = useRef('');
   const historicoRef = useRef(historico);
   const promptadoRef = useRef<string | null>(null);
+  const refreshManualRef = useRef(false);
+  const mostrarToastRef = useRef<((m: string) => void) | null>(null);
+  // versão nova da fatura esperando a pessoa decidir (card no topo da aba Fatura)
+  const [atualizacao, setAtualizacao] = useState<{
+    mes: string;
+    data: RelatorioFatura;
+    resumo: string;
+  } | null>(null);
   const mesSelecionadoRef = useRef(mesSelecionado);
 
   useEffect(() => {
@@ -221,6 +241,8 @@ function AppContent() {
 
   useEffect(() => {
     mesSelecionadoRef.current = mesSelecionado;
+    // o "Desfazer" pendente se refere ao mês anterior — não deixa aplicar em outro mês
+    setToast(null);
   }, [mesSelecionado]);
 
   useEffect(() => {
@@ -241,53 +263,92 @@ function AppContent() {
       upsert(mes, { ...state.data, sincronizadoEm: new Date().toISOString() });
       // nada mudou (ou é a primeira sincronização) — não há motivo para apagar
       // as edições/alocações já feitas pelo usuário nesse mês
+      if (existing && refreshManualRef.current) {
+        mostrarToastRef.current?.('Fatura sem novidades. Suas edições continuam');
+      }
+      refreshManualRef.current = false;
       return;
     }
 
     const alertKey = `${mes}:${hashFatura(state.data)}`;
     if (promptadoRef.current === alertKey) return;
     promptadoRef.current = alertKey;
+    refreshManualRef.current = false;
+    setAtualizacao({
+      mes,
+      data: state.data,
+      resumo: resumirDiff(compararFaturas(existing, state.data)),
+    });
+  }, [state, upsert]);
 
+  async function recarregarAlteracoes(mes: string) {
+    if (mes === mesSelecionadoRef.current) {
+      await Promise.all([reloadEdicoes(), reloadDivisoes(), reloadOrfas(), reloadDivisoesOrfas()]);
+    }
+    // "todos os meses" alimenta IziStats/IziBot, que agregam o histórico inteiro —
+    // recarrega sempre, independente de qual mês ressincronizou
+    await Promise.all([reloadEdicoesTodosMeses(), reloadDivisoesTodosMeses()]);
+  }
+
+  async function aplicarAtualizacao(descartarEdicoes: boolean) {
+    if (!atualizacao) return;
+    const { mes, data } = atualizacao;
+    setAtualizacao(null);
+    upsert(mes, { ...data, sincronizadoEm: new Date().toISOString() });
+    if (descartarEdicoes) {
+      await descartarAlteracoesMes(db, userEmail, mes);
+    } else {
+      // preserva as edições/divisões cuja chave (desc|data|valor) ainda existe nos itens
+      // novos; as que não existem mais viram avisos de divergência em vez de sumir sem aviso
+      await Promise.all([
+        reconciliarEdicoesResync(db, userEmail, mes, data),
+        reconciliarDivisoesResync(db, userEmail, mes, data),
+      ]);
+    }
+    await recarregarAlteracoes(mes);
+    haptic.success();
+    mostrarToast(
+      descartarEdicoes
+        ? 'Fatura atualizada do zero'
+        : 'Fatura atualizada. Suas edições foram mantidas',
+    );
+  }
+
+  function confirmarAtualizarDoZero() {
     Alert.alert(
-      'Fatura atualizada',
-      `A fatura de ${nomeMes(mes)} mudou desde a última sincronização. Deseja atualizar?`,
+      'Começar do zero?',
+      'A fatura é atualizada e todas as edições e divisões feitas no app neste mês são descartadas. Marcações de pago e suas regras continuam.',
       [
-        { text: 'Agora não', style: 'cancel' },
+        { text: 'Cancelar', style: 'cancel' },
         {
-          text: 'Atualizar',
+          text: 'Descartar edições',
+          style: 'destructive',
+          onPress: () => aplicarAtualizacao(true),
+        },
+      ],
+    );
+  }
+
+  function confirmarRestaurarOriginal() {
+    const mes = mesSelecionado;
+    Alert.alert(
+      'Restaurar fatura original?',
+      `Todas as edições e divisões feitas no app em ${nomeMes(mes)} são descartadas. Marcações de pago e suas regras continuam.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Restaurar',
+          style: 'destructive',
           onPress: async () => {
-            upsert(mes, { ...state.data, sincronizadoEm: new Date().toISOString() });
-            // preserva as edições/divisões cuja chave (desc|data|valor) ainda existe nos itens
-            // novos; as que não existem mais viram avisos de divergência em vez de sumir sem aviso
-            const [{ houveOrfas: houveEdicoesOrfas }, { houveOrfas: houveDivisoesOrfas }] =
-              await Promise.all([
-                reconciliarEdicoesResync(db, userEmail, mes, state.data),
-                reconciliarDivisoesResync(db, userEmail, mes, state.data),
-              ]);
-            if (mes === mesSelecionadoRef.current) {
-              await Promise.all([reloadEdicoes(), reloadDivisoes()]);
-              if (houveEdicoesOrfas) await reloadOrfas();
-              if (houveDivisoesOrfas) await reloadDivisoesOrfas();
-            }
-            // "todos os meses" alimenta IziStats/IziBot, que agregam o histórico inteiro —
-            // recarrega sempre, independente de qual mês ressincronizou
-            await Promise.all([reloadEdicoesTodosMeses(), reloadDivisoesTodosMeses()]);
+            await descartarAlteracoesMes(db, userEmail, mes);
+            await recarregarAlteracoes(mes);
+            setShowEdicoes(false);
+            mostrarToast('Fatura restaurada ao original');
           },
         },
       ],
     );
-  }, [
-    state,
-    upsert,
-    db,
-    userEmail,
-    reloadEdicoes,
-    reloadOrfas,
-    reloadDivisoes,
-    reloadEdicoesTodosMeses,
-    reloadDivisoesTodosMeses,
-    reloadDivisoesOrfas,
-  ]);
+  }
 
   const dadosBrutos = useMemo(
     () =>
@@ -317,6 +378,8 @@ function AppContent() {
     () => dadosExibidos?.relatorio_por_pessoa.filter((p) => p.dono !== SEM_CATEGORIA) ?? [],
     [dadosExibidos],
   );
+
+  const nomesPessoas = useMemo(() => pessoas.map((p) => p.dono), [pessoas]);
 
   const semCategoria = useMemo(
     () => dadosExibidos?.relatorio_por_pessoa.find((p) => p.dono === SEM_CATEGORIA),
@@ -398,10 +461,62 @@ function AppContent() {
     [pessoas, getEstado, mesSelecionado],
   );
 
+  const mostrarToast = useCallback((mensagem: string, desfazer?: () => void) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ id: Date.now(), mensagem, desfazer });
+    toastTimerRef.current = setTimeout(() => setToast(null), desfazer ? 5000 : 2500);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    },
+    [],
+  );
+
+  function handleDesfazerToast() {
+    const fn = toast?.desfazer;
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast(null);
+    if (fn) {
+      haptic.light();
+      fn();
+    }
+  }
+
+  // getEstado muda a cada toggle — lido por ref pra handleTogglePago ficar estável
+  // e não re-renderizar todos os PersonCards (memo) a cada mudança
+  const getEstadoRef = useRef(getEstado);
+  useEffect(() => {
+    getEstadoRef.current = getEstado;
+  }, [getEstado]);
+
+  const handleTogglePago = useCallback(
+    (mes: string, dono: string) => {
+      const estavaPago = getEstadoRef.current(mes, dono).pago;
+      togglePago(mes, dono);
+      mostrarToast(estavaPago ? `${dono} voltou para pendente` : `${dono} marcado como pago`, () =>
+        togglePago(mes, dono),
+      );
+    },
+    [togglePago, mostrarToast],
+  );
+
+  useEffect(() => {
+    mostrarToastRef.current = mostrarToast;
+  }, [mostrarToast]);
+
   async function onRefresh() {
     setRefreshing(true);
-    await refresh();
+    refreshManualRef.current = true;
+    // puxar de novo reabre o card de versão nova, caso a pessoa tenha tocado "Agora não"
+    promptadoRef.current = null;
+    const r = await refresh();
     setRefreshing(false);
+    if (!r.ok) {
+      refreshManualRef.current = false;
+      mostrarToast(`Não deu pra sincronizar: ${r.message}`);
+    }
   }
 
   const handleEditarItem = useCallback((item: Gasto, dono: string) => {
@@ -409,37 +524,120 @@ function AppContent() {
     setItemEditando({ item, donoAtual: dono });
   }, []);
 
+  // guarda o estado da edição antes de mudar, pra o "Desfazer" do toast voltar exatamente nele
+  // item já editado guarda a chave de antes da edição (a descrição pode ter mudado) —
+  // é ela que identifica a linha em edicoes_v1
+  function chaveOriginal(item: Gasto) {
+    return (
+      item.origemEdicao ?? {
+        item_desc: item.descricao,
+        item_data: item.data,
+        item_valor: item.valor,
+      }
+    );
+  }
+
+  function edicaoDe(item: Gasto) {
+    const k = chaveOriginal(item);
+    return edicoes.find(
+      (e) =>
+        e.item_desc === k.item_desc && e.item_data === k.item_data && e.item_valor === k.item_valor,
+    );
+  }
+
+  function snapshotEdicao(item: Gasto) {
+    const mes = mesSelecionado;
+    const chave = { mes, ...chaveOriginal(item) };
+    const anterior = edicaoDe(item);
+    return async () => {
+      if (anterior) await salvarEdicao(anterior);
+      else await removerEdicao(chave);
+      await reloadEdicoesTodosMeses();
+    };
+  }
+
   async function handleSalvarEdicao(novoDono: string, novaDesc: string) {
     if (!itemEditando) return;
     const { item } = itemEditando;
-    const novo_dono = novoDono !== donoAtualRef.current ? novoDono : null;
-    const nova_desc = novaDesc !== item.descricao ? novaDesc : null;
-    if (novo_dono === null && nova_desc === null) return; // nada mudou, não grava edição vazia
+    if (novoDono === donoAtualRef.current && novaDesc === item.descricao) return; // nada mudou
+    const restaurar = snapshotEdicao(item);
+    const original = chaveOriginal(item);
+    const donoOriginal = item.donoOriginal ?? donoAtualRef.current;
+    // compara com o estado ANTES de qualquer edição, pra não perder um ajuste anterior
+    // (ex.: item já movido pra MARIA que agora só foi renomeado continua com MARIA)
+    const novo_dono = novoDono !== donoOriginal ? novoDono : null;
+    const nova_desc = novaDesc !== original.item_desc ? novaDesc : null;
+    if (novo_dono === null && nova_desc === null) {
+      await removerEdicao({ mes: mesSelecionado, ...original });
+    } else {
+      await salvarEdicao({
+        mes: mesSelecionado,
+        ...original,
+        novo_dono,
+        nova_desc,
+        deletado: false,
+      });
+    }
+    await reloadEdicoesTodosMeses();
+    mostrarToast(
+      novoDono !== donoAtualRef.current ? `Movido para ${novoDono}` : 'Item renomeado',
+      () => void restaurar(),
+    );
+  }
+
+  // atribuição com um toque no card "Não identificados" — mesmo efeito de abrir o
+  // EditarItemModal, escolher a pessoa e salvar
+  async function handleAtribuirRapido(item: Gasto, pessoa: string) {
+    haptic.light();
+    const restaurar = snapshotEdicao(item);
+    const original = chaveOriginal(item);
     await salvarEdicao({
       mes: mesSelecionado,
-      item_desc: item.descricao,
-      item_data: item.data,
-      item_valor: item.valor,
-      novo_dono,
-      nova_desc,
+      ...original,
+      novo_dono: pessoa,
+      nova_desc: item.origemEdicao && item.descricao !== original.item_desc ? item.descricao : null,
       deletado: false,
     });
     await reloadEdicoesTodosMeses();
+    mostrarToast(`"${item.descricao}" foi para ${pessoa}`, () => void restaurar());
   }
 
   async function handleDeletarItem() {
     if (!itemEditando) return;
     const { item } = itemEditando;
+    const restaurar = snapshotEdicao(item);
     await salvarEdicao({
       mes: mesSelecionado,
-      item_desc: item.descricao,
-      item_data: item.data,
-      item_valor: item.valor,
+      ...chaveOriginal(item),
       novo_dono: null,
       nova_desc: null,
       deletado: true,
     });
     await reloadEdicoesTodosMeses();
+    mostrarToast(`"${item.descricao}" removido da fatura`, () => void restaurar());
+  }
+
+  function handleAbrirDivisao() {
+    if (!itemEditando) return;
+    const { item, donoAtual } = itemEditando;
+    const ed = item.editado && !item.origemDivisao ? edicaoDe(item) : undefined;
+    if (!ed || !item.origemEdicao) {
+      setItemDividindo({ item, donoAtual });
+      return;
+    }
+    // item movido/renomeado: divide o item original, já com o dono atual marcado
+    setItemDividindo({
+      item: {
+        ...item,
+        descricao: item.origemEdicao.item_desc,
+        data: item.origemEdicao.item_data,
+        valor: item.origemEdicao.item_valor,
+        editado: false,
+      },
+      donoAtual: item.donoOriginal ?? donoAtual,
+      preSelecionar: donoAtual,
+      edicaoParaLimpar: ed,
+    });
   }
 
   const divisaoExistente = useMemo(() => {
@@ -467,8 +665,24 @@ function AppContent() {
       item_data: item.data,
       item_valor: item.valor,
     };
+    const anteriores = divisaoExistente?.shares;
+    const edicaoLimpa = itemDividindo.edicaoParaLimpar;
     await salvarDivisaoItem(chave, shares);
+    if (edicaoLimpa) {
+      await removerEdicao(edicaoLimpa);
+      await reloadEdicoesTodosMeses();
+    }
     await reloadDivisoesTodosMeses();
+    const mes = mesSelecionado;
+    mostrarToast('Divisão salva', async () => {
+      if (anteriores) await salvarDivisaoItem(chave, anteriores);
+      else await removerDivisaoItem({ mes, ...chave });
+      if (edicaoLimpa) {
+        await salvarEdicao(edicaoLimpa);
+        await reloadEdicoesTodosMeses();
+      }
+      await reloadDivisoesTodosMeses();
+    });
   }
 
   async function handleRemoverDivisao() {
@@ -479,8 +693,15 @@ function AppContent() {
       item_data: item.data,
       item_valor: item.valor,
     };
+    const anteriores = divisaoExistente?.shares;
     await removerDivisaoItem({ mes: mesSelecionado, ...chave });
     await reloadDivisoesTodosMeses();
+    if (anteriores) {
+      mostrarToast('Divisão desfeita', async () => {
+        await salvarDivisaoItem(chave, anteriores);
+        await reloadDivisoesTodosMeses();
+      });
+    }
   }
 
   function handleSignOut() {
@@ -491,28 +712,19 @@ function AppContent() {
   }
 
   function handleToggleTema() {
-    const proximo = mode === 'dark' ? 'claro' : 'escuro';
-    Alert.alert(`Mudar para tema ${proximo}?`, undefined, [
-      { text: 'Cancelar', style: 'cancel' },
-      { text: 'Mudar', onPress: toggleTema },
-    ]);
+    haptic.light();
+    toggleTema();
   }
 
   function handlePagarFatura() {
-    const donos = pessoas.map((p) => p.dono);
-    Alert.alert(
-      'Pagar fatura',
-      `Marcar ${donos.length} ${donos.length === 1 ? 'pessoa' : 'pessoas'} como pagas?`,
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Pagar tudo',
-          onPress: () => {
-            marcarTodosPago(mesSelecionado, donos);
-            haptic.success();
-          },
-        },
-      ],
+    const mes = mesSelecionado;
+    const pendentes = pessoas.map((p) => p.dono).filter((d) => !getEstado(mes, d).pago);
+    if (pendentes.length === 0) return;
+    marcarTodosPago(mes, pendentes);
+    haptic.success();
+    mostrarToast(
+      `${pendentes.length} ${pendentes.length === 1 ? 'pessoa marcada' : 'pessoas marcadas'} como paga${pendentes.length === 1 ? '' : 's'}`,
+      () => pendentes.forEach((d) => togglePago(mes, d)),
     );
   }
 
@@ -687,19 +899,19 @@ function AppContent() {
               <HeaderMenu
                 items={[
                   {
-                    label: 'Compartilhar',
+                    label: 'Compartilhar resumo',
                     onPress: compartilharResumo,
                     icon: <IconShare size={15} color={colors.accentLight} />,
                     section: 'Ações',
                   },
                   {
-                    label: 'Edições deste mês',
+                    label: 'Alterações deste mês',
                     onPress: () => setShowEdicoes(true),
                     icon: <IconEdit size={15} color={colors.accentLight} />,
                     section: 'Ações',
                   },
                   {
-                    label: 'Automação',
+                    label: 'Regras automáticas',
                     onPress: () => setShowAutomacao(true),
                     icon: <IconSliders size={15} color={colors.accentLight} />,
                     section: 'Configuração',
@@ -723,7 +935,7 @@ function AppContent() {
                     section: 'Dados',
                   },
                   {
-                    label: 'Como anotar',
+                    label: 'Como anotar no Nubank',
                     onPress: () => setShowTutorial(true),
                     icon: <IconBook size={15} color={colors.accentLight} />,
                     section: 'Ajuda',
@@ -774,6 +986,17 @@ function AppContent() {
                   />
                 }
               >
+                {atualizacao && (
+                  <View style={{ marginHorizontal: 16 }}>
+                    <NovaVersaoFaturaCard
+                      nomeMes={nomeMes(atualizacao.mes)}
+                      resumo={atualizacao.resumo}
+                      onAtualizar={() => aplicarAtualizacao(false)}
+                      onDescartarEdicoes={confirmarAtualizarDoZero}
+                      onDepois={() => setAtualizacao(null)}
+                    />
+                  </View>
+                )}
                 <View style={{ marginHorizontal: 16 }}>
                   <TotalCard
                     total={dadosExibidos.total_fatura}
@@ -791,7 +1014,12 @@ function AppContent() {
                 </View>
                 {semCategoria && (
                   <View style={{ marginHorizontal: 16 }}>
-                    <SemCategoriaCard grupo={semCategoria} onEditarItem={handleEditarItem} />
+                    <SemCategoriaCard
+                      grupo={semCategoria}
+                      pessoas={nomesPessoas}
+                      onEditarItem={handleEditarItem}
+                      onAtribuir={handleAtribuirRapido}
+                    />
                   </View>
                 )}
                 {avisosAtivos.length > 0 && (
@@ -818,7 +1046,7 @@ function AppContent() {
                         pago={ep.pago}
                         pixKey={pixKey}
                         onToggleOculto={toggleOculto}
-                        onTogglePago={togglePago}
+                        onTogglePago={handleTogglePago}
                         onEditarItem={handleEditarItem}
                         onCompartilharQR={(p, m) => setPessoaQR({ pessoa: p, mes: m })}
                       />
@@ -887,6 +1115,7 @@ function AppContent() {
               );
             })}
           </View>
+          <Toast toast={toast} bottom={tabBarHeight} onDesfazer={handleDesfazerToast} />
         </SafeAreaView>
       )}
 
@@ -940,7 +1169,37 @@ function AppContent() {
         visible={showEdicoes}
         onClose={() => setShowEdicoes(false)}
         edicoes={edicoes}
-        onRestaurar={removerEdicao}
+        divisoes={divisoes}
+        onRestaurar={async (key) => {
+          const anterior = edicoes.find(
+            (e) =>
+              e.item_desc === key.item_desc &&
+              e.item_data === key.item_data &&
+              e.item_valor === key.item_valor,
+          );
+          await removerEdicao(key);
+          await reloadEdicoesTodosMeses();
+          if (anterior) {
+            mostrarToast('Edição desfeita', async () => {
+              await salvarEdicao(anterior);
+              await reloadEdicoesTodosMeses();
+            });
+          }
+        }}
+        onDesfazerDivisao={async (d) => {
+          const chave = {
+            item_desc: d.item_desc,
+            item_data: d.item_data,
+            item_valor: d.item_valor,
+          };
+          await removerDivisaoItem({ mes: mesSelecionado, ...chave });
+          await reloadDivisoesTodosMeses();
+          mostrarToast('Divisão desfeita', async () => {
+            await salvarDivisaoItem(chave, d.shares);
+            await reloadDivisoesTodosMeses();
+          });
+        }}
+        onRestaurarTudo={confirmarRestaurarOriginal}
       />
       <EditarItemModal
         visible={itemEditando !== null}
@@ -949,7 +1208,7 @@ function AppContent() {
         pessoas={pessoas.map((p) => p.dono)}
         onSalvar={handleSalvarEdicao}
         onDeletar={handleDeletarItem}
-        onDividir={() => setItemDividindo(itemEditando)}
+        onDividir={handleAbrirDivisao}
         onCriarRegra={addRegra}
         onClose={() => setItemEditando(null)}
       />
@@ -957,6 +1216,7 @@ function AppContent() {
         visible={itemDividindo !== null}
         item={itemDividindo?.item ?? null}
         donoAtual={itemDividindo?.donoAtual ?? ''}
+        preSelecionar={itemDividindo?.preSelecionar}
         pessoas={pessoas.map((p) => p.dono)}
         divisaoExistente={divisaoExistente}
         onSalvar={handleSalvarDivisao}
