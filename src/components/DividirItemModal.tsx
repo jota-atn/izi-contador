@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Modal,
   ScrollView,
   StyleSheet,
@@ -10,11 +9,23 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Gasto } from '../types';
 import { DivisaoItem, DivisaoShare } from '../storage/divisoesFatura';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { haptic } from '../utils/haptic';
+import {
+  ModoDivisao,
+  Participante,
+  calcularDivisao,
+  dividirIgual,
+  inferirFormulario,
+  parseNumero,
+} from '../utils/calcularDivisao';
+import { SEM_CATEGORIA } from '../parser/parseFatura';
 import { IconClose } from './icons/IconClose';
+import { IconCheck } from './icons/IconCheck';
+import { BarraPercentual, corPessoa } from './BarraPercentual';
 import { useTheme } from '../hooks/useTheme';
 import { ThemeColors } from '../theme/tokens';
 
@@ -22,6 +33,8 @@ interface Props {
   visible: boolean;
   item: Gasto | null;
   donoAtual: string;
+  // pessoa que já aparece marcada ao abrir (item que tinha sido movido para outra pessoa)
+  preSelecionar?: string;
   pessoas: string[];
   divisaoExistente: DivisaoItem | null;
   onSalvar: (shares: DivisaoShare[]) => void;
@@ -29,17 +42,26 @@ interface Props {
   onClose: () => void;
 }
 
-interface ShareForm {
-  pessoa: string;
-  valor: string;
-}
+const MODOS: { key: ModoDivisao; label: string }[] = [
+  { key: 'igual', label: 'Igual' },
+  { key: 'percentual', label: 'Porcentagem' },
+  { key: 'valor', label: 'Valor' },
+];
 
-const SHARE_VAZIO: ShareForm = { pessoa: '', valor: '' };
+const DICA: Record<ModoDivisao, string> = {
+  igual: 'Toque nas pessoas que participaram. O valor é dividido igualmente entre elas.',
+  percentual: 'Defina quanto por cento cada pessoa paga. A soma precisa dar 100%.',
+  valor: 'Informe quanto cada pessoa paga. O que sobrar fica com o dono da compra.',
+};
+
+const fmt = (v: number) => `R$ ${v.toFixed(2)}`;
+const pctTexto = (v: number) => String(v).replace('.', ',');
 
 export function DividirItemModal({
   visible,
   item,
   donoAtual,
+  preSelecionar,
   pessoas,
   divisaoExistente,
   onSalvar,
@@ -48,85 +70,125 @@ export function DividirItemModal({
 }: Props) {
   const { colors } = useTheme();
   const s = useMemo(() => createStyles(colors), [colors]);
-  const [shares, setShares] = useState<ShareForm[]>([SHARE_VAZIO]);
   const kbHeight = useKeyboardHeight();
+  const [modo, setModo] = useState<ModoDivisao>('igual');
+  const [participantes, setParticipantes] = useState<Participante[]>([]);
+  const [pctManual, setPctManual] = useState(false);
+  const [novoNome, setNovoNome] = useState('');
+  const [digitandoNome, setDigitandoNome] = useState(false);
+
+  const donoReal = donoAtual !== SEM_CATEGORIA;
+  const nomeDono = donoReal ? donoAtual : 'Não identificados';
 
   useEffect(() => {
     if (!item) return;
-    setShares(
-      divisaoExistente && divisaoExistente.shares.length > 0
-        ? divisaoExistente.shares.map((s) => ({ pessoa: s.pessoa, valor: String(s.valor) }))
-        : [SHARE_VAZIO],
-    );
-  }, [item, divisaoExistente]);
+    setNovoNome('');
+    setDigitandoNome(false);
+    setPctManual(false);
+    if (divisaoExistente && divisaoExistente.shares.length > 0) {
+      const f = inferirFormulario(item.valor, donoAtual, divisaoExistente.shares);
+      setModo(f.modo);
+      setParticipantes(f.participantes.filter((p) => donoReal || p.pessoa !== donoAtual));
+    } else {
+      setModo('igual');
+      const inicial = preSelecionar ?? (donoReal ? donoAtual : null);
+      setParticipantes(
+        inicial && inicial !== SEM_CATEGORIA ? [{ pessoa: inicial, entrada: '' }] : [],
+      );
+    }
+  }, [item, divisaoExistente, donoAtual, donoReal, preSelecionar]);
 
-  if (!item) return null;
-
-  function handleShareChange(idx: number, campo: keyof ShareForm, valor: string) {
-    setShares((prev) => prev.map((s, i) => (i === idx ? { ...s, [campo]: valor } : s)));
-  }
-
-  function handleAddShareRapido(pessoa: string) {
-    setShares((prev) => {
-      if (prev.length === 1 && !prev[0].pessoa && !prev[0].valor) {
-        return [{ pessoa, valor: '' }];
-      }
-      return [...prev, { pessoa, valor: '' }];
+  // porcentagem começa distribuída igualmente e se reajusta ao entrar/sair alguém,
+  // até a pessoa digitar um percentual à mão
+  useEffect(() => {
+    if (modo !== 'percentual' || pctManual) return;
+    const partes = dividirIgual(100, participantes.length);
+    setParticipantes((prev) => {
+      const next = prev.map((p, i) => ({ ...p, entrada: pctTexto(partes[i]) }));
+      return next.every((p, i) => p.entrada === prev[i].entrada) ? prev : next;
     });
+  }, [modo, pctManual, participantes.length]);
+
+  const resultado = useMemo(
+    () => (item ? calcularDivisao(item.valor, donoAtual, participantes, modo) : null),
+    [item, donoAtual, participantes, modo],
+  );
+
+  if (!item || !resultado) return null;
+
+  const selecionados = new Set(participantes.map((p) => p.pessoa));
+  const opcoes = [
+    ...(donoReal ? [donoAtual] : []),
+    ...pessoas.filter((p) => p !== donoAtual && p !== SEM_CATEGORIA),
+  ];
+  const extras = participantes.map((p) => p.pessoa).filter((p) => !opcoes.includes(p));
+  const valorDe = (pessoa: string) => resultado.valores.find((v) => v.pessoa === pessoa)?.valor;
+
+  function trocarModo(m: ModoDivisao) {
+    if (m === modo) return;
+    haptic.light();
+    setModo(m);
+    setPctManual(false);
+    setParticipantes((prev) => prev.map((p) => ({ ...p, entrada: '' })));
   }
 
-  function handleAddShareRow() {
-    setShares((prev) => [...prev, SHARE_VAZIO]);
+  function togglePessoa(pessoa: string) {
+    haptic.light();
+    setParticipantes((prev) =>
+      prev.some((p) => p.pessoa === pessoa)
+        ? prev.filter((p) => p.pessoa !== pessoa)
+        : [...prev, { pessoa, entrada: '' }],
+    );
   }
 
-  function handleRemoveShareRow(idx: number) {
-    setShares((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
+  function adicionarNovoNome() {
+    const nome = novoNome.trim().toUpperCase();
+    if (!nome) {
+      setDigitandoNome(false);
+      return;
+    }
+    if (!selecionados.has(nome)) {
+      setParticipantes((prev) => [...prev, { pessoa: nome, entrada: '' }]);
+    }
+    setNovoNome('');
+    setDigitandoNome(false);
+  }
+
+  function mudarEntrada(pessoa: string, texto: string) {
+    if (modo === 'percentual') setPctManual(true);
+    setParticipantes((prev) =>
+      prev.map((p) => (p.pessoa === pessoa ? { ...p, entrada: texto } : p)),
+    );
   }
 
   function handleSalvar() {
-    const validos: DivisaoShare[] = shares
-      .map((s) => ({
-        pessoa: s.pessoa.trim().toUpperCase(),
-        valor: parseFloat(s.valor.replace(',', '.')),
-      }))
-      .filter((s) => s.pessoa && !isNaN(s.valor) && s.valor > 0);
-
-    if (validos.length === 0) {
-      Alert.alert('Divisão incompleta', 'Adicione ao menos uma pessoa com valor válido.');
+    if (resultado!.erro) {
+      haptic.warning();
       return;
     }
-
-    onSalvar(validos);
+    if (resultado!.shares.length === 0) {
+      // ninguém além do dono ficou com parte — equivale a não dividir
+      if (divisaoExistente) onRemover();
+      onClose();
+      return;
+    }
+    haptic.success();
+    onSalvar(resultado!.shares);
     onClose();
   }
 
+  // sem confirmação: o App mostra um aviso com "Desfazer" logo em seguida
   function handleRemover() {
-    Alert.alert('Remover divisão', `"${item!.descricao}" volta a ser um item único.`, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Remover',
-        style: 'destructive',
-        onPress: () => {
-          haptic.warning();
-          onRemover();
-          onClose();
-        },
-      },
-    ]);
+    haptic.warning();
+    onRemover();
+    onClose();
   }
 
-  const nomesJaAdicionados = new Set(
-    shares.map((s) => s.pessoa.trim().toUpperCase()).filter(Boolean),
-  );
-  const pessoasRapidas = pessoas.filter(
-    (p) => p !== donoAtual && !nomesJaAdicionados.has(p.trim().toUpperCase()),
-  );
-
-  const somaShares = shares.reduce((acc, s) => {
-    const v = parseFloat(s.valor.replace(',', '.'));
-    return acc + (isNaN(v) ? 0 : v);
-  }, 0);
-  const restante = parseFloat((item.valor - somaShares).toFixed(2));
+  // no modo valor, o dono aparece sempre (fica com o restante) — não dá pra desmarcar
+  const linhas =
+    modo === 'valor' && donoReal && !selecionados.has(donoAtual)
+      ? [{ pessoa: donoAtual, entrada: '' }, ...participantes]
+      : participantes;
 
   return (
     <Modal
@@ -135,100 +197,181 @@ export function DividirItemModal({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <SafeAreaView style={s.root}>
-        <View style={s.header}>
-          <Text style={s.headerTitle}>
-            {divisaoExistente ? 'Editar divisão' : 'Dividir compra'}
-          </Text>
-          <TouchableOpacity
-            onPress={onClose}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+      {/* no Android, gestos dentro de Modal só funcionam com um root próprio */}
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <SafeAreaView style={s.root}>
+          <View style={s.header}>
+            <Text style={s.headerTitle}>
+              {divisaoExistente ? 'Editar divisão' : 'Dividir compra'}
+            </Text>
+            <TouchableOpacity
+              onPress={onClose}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <IconClose size={18} color={colors.textFaint} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={[s.scroll, kbHeight > 0 && { paddingBottom: kbHeight + 24 }]}
+            keyboardShouldPersistTaps="handled"
           >
-            <IconClose size={18} color={colors.textFaint} />
-          </TouchableOpacity>
-        </View>
+            <Text style={s.valorDisplay}>{fmt(item.valor)}</Text>
+            <Text style={s.descDisplay}>{item.descricao}</Text>
 
-        <ScrollView
-          style={{ flex: 1 }}
-          contentContainerStyle={[s.scroll, kbHeight > 0 && { paddingBottom: kbHeight + 24 }]}
-          keyboardShouldPersistTaps="handled"
-        >
-          <Text style={s.valorDisplay}>R$ {item.valor.toFixed(2)}</Text>
-          <Text style={s.descDisplay}>{item.descricao}</Text>
-          <Text style={s.hint}>
-            Adicione quem mais participou dessa compra e o valor de cada um. O que sobrar fica com{' '}
-            {donoAtual}.
-          </Text>
-
-          {shares.map((sh, idx) => (
-            <View key={idx} style={s.shareRow}>
-              <TextInput
-                style={[s.input, { flex: 1 }]}
-                placeholder="Pessoa"
-                placeholderTextColor={colors.placeholder}
-                value={sh.pessoa}
-                onChangeText={(t) => handleShareChange(idx, 'pessoa', t)}
-                autoCapitalize="words"
-              />
-              <TextInput
-                style={[s.input, { width: 90 }]}
-                placeholder="Valor"
-                placeholderTextColor={colors.placeholder}
-                value={sh.valor}
-                onChangeText={(t) => handleShareChange(idx, 'valor', t)}
-                keyboardType="decimal-pad"
-              />
-              <TouchableOpacity
-                onPress={() => handleRemoveShareRow(idx)}
-                style={s.removeShareBtn}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <IconClose size={12} color={colors.danger} />
-              </TouchableOpacity>
+            <View style={s.segmented}>
+              {MODOS.map((m) => (
+                <TouchableOpacity
+                  key={m.key}
+                  style={[s.segment, modo === m.key && s.segmentAtivo]}
+                  onPress={() => trocarModo(m.key)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[s.segmentText, modo === m.key && s.segmentTextAtivo]}>
+                    {m.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
             </View>
-          ))}
+            <Text style={s.hint}>{DICA[modo]}</Text>
 
-          {pessoasRapidas.length > 0 && (
-            <View style={s.rapidasWrap}>
-              <Text style={s.rapidasLabel}>Adicionar</Text>
-              <View style={s.rapidasChips}>
-                {pessoasRapidas.map((p) => (
+            <Text style={s.label}>Quem participou</Text>
+            <View style={s.chips}>
+              {[...opcoes, ...extras].map((p) => {
+                const ativo = selecionados.has(p) || (modo === 'valor' && p === donoAtual);
+                const travado = modo === 'valor' && p === donoAtual;
+                return (
                   <TouchableOpacity
                     key={p}
-                    style={s.chipRapido}
-                    onPress={() => handleAddShareRapido(p)}
+                    style={[s.chip, ativo && s.chipAtivo]}
+                    onPress={() => !travado && togglePessoa(p)}
+                    activeOpacity={travado ? 1 : 0.7}
                   >
-                    <Text style={s.chipRapidoText}>+ {p}</Text>
+                    {ativo && <IconCheck size={10} color={colors.accentTextOn} />}
+                    <Text style={[s.chipText, ativo && s.chipTextAtivo]}>
+                      {p}
+                      {modo === 'valor' && p === donoAtual ? ' (dono)' : ''}
+                    </Text>
                   </TouchableOpacity>
-                ))}
-              </View>
+                );
+              })}
+              {!digitandoNome && (
+                <TouchableOpacity style={s.chipNovo} onPress={() => setDigitandoNome(true)}>
+                  <Text style={s.chipNovoText}>+ Outra pessoa</Text>
+                </TouchableOpacity>
+              )}
             </View>
-          )}
+            {digitandoNome && (
+              <View style={s.novoNomeRow}>
+                <TextInput
+                  style={[s.input, { flex: 1 }]}
+                  placeholder="Nome"
+                  placeholderTextColor={colors.placeholder}
+                  value={novoNome}
+                  onChangeText={setNovoNome}
+                  autoCapitalize="characters"
+                  autoFocus
+                  returnKeyType="done"
+                  onSubmitEditing={adicionarNovoNome}
+                />
+                <TouchableOpacity style={s.btnAddNome} onPress={adicionarNovoNome}>
+                  <Text style={s.btnAddNomeText}>Adicionar</Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
-          <TouchableOpacity onPress={handleAddShareRow} style={s.addShareBtn}>
-            <Text style={s.addShareText}>+ Novo nome</Text>
-          </TouchableOpacity>
+            {linhas.length > 0 && (
+              <>
+                <View style={s.resumoHeader}>
+                  <Text style={s.label}>Quanto cada um paga</Text>
+                  {modo === 'percentual' && pctManual && (
+                    <TouchableOpacity onPress={() => setPctManual(false)}>
+                      <Text style={s.linkText}>Distribuir igual</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {modo === 'percentual' && linhas.length > 1 && (
+                  <BarraPercentual
+                    nomes={linhas.map((p) => (p.pessoa === SEM_CATEGORIA ? nomeDono : p.pessoa))}
+                    percentuais={linhas.map((p) => {
+                      const v = parseNumero(p.entrada);
+                      return isNaN(v) ? 0 : v;
+                    })}
+                    onChange={(pcts) => {
+                      setPctManual(true);
+                      setParticipantes((prev) =>
+                        prev.map((p, i) => ({ ...p, entrada: pctTexto(pcts[i]) })),
+                      );
+                    }}
+                  />
+                )}
+                <View style={s.resumo}>
+                  {linhas.map((p, idx) => {
+                    const ehRestante = modo === 'valor' && p.pessoa === donoAtual;
+                    const editavel = modo !== 'igual' && !ehRestante;
+                    const valor = valorDe(p.pessoa);
+                    return (
+                      <View key={p.pessoa} style={s.linha}>
+                        {modo === 'percentual' && (
+                          <View style={[s.corDot, { backgroundColor: corPessoa(idx) }]} />
+                        )}
+                        <Text style={s.linhaNome} numberOfLines={1}>
+                          {p.pessoa === SEM_CATEGORIA ? nomeDono : p.pessoa}
+                        </Text>
+                        {editavel && (
+                          <View style={s.entradaWrap}>
+                            {modo === 'valor' && <Text style={s.entradaPrefixo}>R$</Text>}
+                            <TextInput
+                              style={s.entrada}
+                              value={p.entrada}
+                              onChangeText={(t) => mudarEntrada(p.pessoa, t)}
+                              keyboardType="decimal-pad"
+                              placeholder="0"
+                              placeholderTextColor={colors.placeholder}
+                              selectTextOnFocus
+                            />
+                            {modo === 'percentual' && <Text style={s.entradaSufixo}>%</Text>}
+                          </View>
+                        )}
+                        {ehRestante && <Text style={s.restanteTag}>restante</Text>}
+                        {modo !== 'valor' && (
+                          <Text style={s.linhaValor}>{valor !== undefined ? fmt(valor) : '—'}</Text>
+                        )}
+                        {ehRestante && <Text style={s.linhaValor}>{fmt(valor ?? 0)}</Text>}
+                      </View>
+                    );
+                  })}
+                </View>
+              </>
+            )}
 
-          <Text style={s.restante}>
-            {restante > 0.01
-              ? `Fica com ${donoAtual}: R$ ${restante.toFixed(2)}`
-              : restante < -0.01
-                ? `Acerto: R$ ${Math.abs(restante).toFixed(2)} além do valor da compra`
-                : 'Soma bate exatamente com o total'}
-          </Text>
-        </ScrollView>
+            {resultado.erro ? (
+              <Text style={s.erro}>{resultado.erro}</Text>
+            ) : resultado.excedente > 0 ? (
+              <Text style={s.info}>
+                Acerto: {fmt(resultado.excedente)} além do valor da compra fica a crédito de{' '}
+                {nomeDono}.
+              </Text>
+            ) : null}
+          </ScrollView>
 
-        <View style={s.footer}>
-          {divisaoExistente && (
-            <TouchableOpacity style={s.btnRemover} onPress={handleRemover}>
-              <Text style={s.btnRemoverText}>Remover divisão</Text>
+          <View style={s.footer}>
+            {divisaoExistente && (
+              <TouchableOpacity style={s.btnRemover} onPress={handleRemover}>
+                <Text style={s.btnRemoverText}>Desfazer divisão</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={[s.btnSalvar, resultado.erro !== null && s.btnDesabilitado]}
+              onPress={handleSalvar}
+              activeOpacity={resultado.erro ? 1 : 0.8}
+            >
+              <Text style={s.btnSalvarText}>Salvar divisão</Text>
             </TouchableOpacity>
-          )}
-          <TouchableOpacity style={s.btnSalvar} onPress={handleSalvar}>
-            <Text style={s.btnSalvarText}>Salvar divisão</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
+          </View>
+        </SafeAreaView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -254,9 +397,53 @@ function createStyles(c: ThemeColors) {
       fontFamily: 'monospace',
       marginBottom: 2,
     },
-    descDisplay: { color: c.textMuted, fontSize: 12, fontWeight: '700', marginBottom: 4 },
-    hint: { color: c.placeholder, fontSize: 12, lineHeight: 18, marginBottom: 12 },
-    shareRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
+    descDisplay: { color: c.textMuted, fontSize: 12, fontWeight: '700', marginBottom: 8 },
+    segmented: {
+      flexDirection: 'row',
+      backgroundColor: c.bgElevated,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: 3,
+    },
+    segment: { flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center' },
+    segmentAtivo: { backgroundColor: c.accentSurfaceBorder },
+    segmentText: { color: c.textFaint, fontSize: 13, fontWeight: '700' },
+    segmentTextAtivo: { color: '#fff' },
+    hint: { color: c.textFaint, fontSize: 12, lineHeight: 18, marginBottom: 6 },
+    label: {
+      color: c.textFaint,
+      fontSize: 11,
+      fontWeight: '700',
+      textTransform: 'uppercase',
+      letterSpacing: 0.5,
+      marginTop: 6,
+    },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    chip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 20,
+      backgroundColor: c.bgElevated,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    chipAtivo: { backgroundColor: c.accentSurfaceBorder, borderColor: c.accent },
+    chipText: { color: c.textFaint, fontSize: 12, fontWeight: '700' },
+    chipTextAtivo: { color: c.accentTextOn },
+    chipNovo: {
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderStyle: 'dashed',
+      borderColor: c.borderStrong,
+    },
+    chipNovoText: { color: c.accentLight, fontSize: 12, fontWeight: '700' },
+    novoNomeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     input: {
       backgroundColor: c.bgElevated,
       borderWidth: 1,
@@ -268,34 +455,73 @@ function createStyles(c: ThemeColors) {
       fontSize: 14,
       fontWeight: '600',
     },
-    removeShareBtn: { padding: 4 },
-    rapidasWrap: { marginTop: 2, marginBottom: 8, gap: 6 },
-    rapidasLabel: {
-      color: c.placeholder,
-      fontSize: 10,
-      fontWeight: '700',
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
-    },
-    rapidasChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    chipRapido: {
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: 20,
+    btnAddNome: {
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      borderRadius: 12,
       backgroundColor: c.accentSurface,
       borderWidth: 1,
       borderColor: c.accentSurfaceBorder,
     },
-    // tom claro específico deste chip, sem token equivalente exato — mantido
-    chipRapidoText: { color: '#c4b5fd', fontSize: 12, fontWeight: '700' },
-    addShareBtn: { paddingVertical: 8, alignItems: 'flex-start' },
-    addShareText: { color: c.accentLight, fontSize: 12, fontWeight: '700' },
-    restante: {
+    btnAddNomeText: { color: c.accentLight, fontSize: 12, fontWeight: '800' },
+    resumoHeader: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      justifyContent: 'space-between',
+    },
+    linkText: { color: c.accentLight, fontSize: 12, fontWeight: '700' },
+    resumo: {
+      backgroundColor: c.bgElevated,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: 14,
+      paddingHorizontal: 16,
+      paddingVertical: 6,
+    },
+    linha: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingVertical: 8,
+      minHeight: 44,
+    },
+    corDot: { width: 8, height: 8, borderRadius: 4 },
+    linhaNome: { flex: 1, color: c.textValue, fontSize: 13, fontWeight: '700' },
+    linhaValor: {
+      color: c.accentLight,
+      fontSize: 13,
+      fontWeight: '700',
+      fontFamily: 'monospace',
+      minWidth: 84,
+      textAlign: 'right',
+    },
+    entradaWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: c.bg,
+      borderWidth: 1,
+      borderColor: c.borderStrong,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+    },
+    entradaPrefixo: { color: c.textFaint, fontSize: 12, fontWeight: '700', marginRight: 4 },
+    entradaSufixo: { color: c.textFaint, fontSize: 12, fontWeight: '700', marginLeft: 2 },
+    entrada: {
+      color: c.textValue,
+      fontSize: 14,
+      fontWeight: '700',
+      minWidth: 56,
+      paddingVertical: 6,
+      textAlign: 'right',
+    },
+    restanteTag: { color: c.textFaint, fontSize: 11, fontWeight: '600', fontStyle: 'italic' },
+    erro: { color: c.pending, fontSize: 12, fontWeight: '700', textAlign: 'center', marginTop: 4 },
+    info: {
       color: c.textFaint,
       fontSize: 12,
-      fontWeight: '700',
+      fontWeight: '600',
       textAlign: 'center',
-      marginTop: 8,
+      marginTop: 4,
     },
     footer: {
       gap: 10,
@@ -318,6 +544,7 @@ function createStyles(c: ThemeColors) {
       backgroundColor: c.accentSurfaceBorder,
       alignItems: 'center',
     },
+    btnDesabilitado: { opacity: 0.4 },
     btnSalvarText: { color: '#fff', fontSize: 14, fontWeight: '800' },
   });
 }
