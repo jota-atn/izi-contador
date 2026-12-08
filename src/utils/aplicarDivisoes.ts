@@ -1,17 +1,28 @@
 import { Gasto, RelatorioFatura, RelatorioPessoa } from '../types';
 import { DivisaoItem } from '../storage/divisoesFatura';
+import { Edicao } from '../storage/edicoesFatura';
 import { chaveEdicao } from './reconciliarEdicoes';
 
 function chave(item: Gasto): string {
   return chaveEdicao({ item_desc: item.descricao, item_data: item.data, item_valor: item.valor });
 }
 
-export function aplicarDivisoes(dados: RelatorioFatura, divisoes: DivisaoItem[]): RelatorioFatura {
+// `edicoes`: um item dividido que também foi renomeado guarda o nome novo numa edição
+// com a chave do item original — as partes da divisão herdam esse nome
+export function aplicarDivisoes(
+  dados: RelatorioFatura,
+  divisoes: DivisaoItem[],
+  edicoes: Edicao[] = [],
+): RelatorioFatura {
   if (divisoes.length === 0) return dados;
 
   const mapaDivisoes = new Map<string, DivisaoItem>();
   for (const d of divisoes) {
     mapaDivisoes.set(chaveEdicao(d), d);
+  }
+  const nomes = new Map<string, string>();
+  for (const ed of edicoes) {
+    if (ed.nova_desc && !ed.deletado) nomes.set(chaveEdicao(ed), ed.nova_desc);
   }
 
   const pessoasMap = new Map<string, RelatorioPessoa>();
@@ -45,11 +56,12 @@ export function aplicarDivisoes(dados: RelatorioFatura, divisoes: DivisaoItem[])
         item_valor: divisao.item_valor,
       };
 
+      const nome = nomes.get(chave(item)) ?? item.descricao;
       let somaFatias = 0;
       for (const { pessoa: nomeFatia, valor } of divisao.shares) {
         somaFatias = parseFloat((somaFatias + valor).toFixed(2));
         adicionar(nomeFatia, {
-          descricao: `${item.descricao} - ${nomeFatia}`,
+          descricao: `${nome} - ${nomeFatia}`,
           valor,
           data: item.data,
           dividido: true,
@@ -62,7 +74,7 @@ export function aplicarDivisoes(dados: RelatorioFatura, divisoes: DivisaoItem[])
       const restante = parseFloat((item.valor - somaFatias).toFixed(2));
       if (restante > 0.01) {
         adicionar(pessoa.dono, {
-          descricao: `${item.descricao} - ${pessoa.dono}`,
+          descricao: `${nome} - ${pessoa.dono}`,
           valor: restante,
           data: item.data,
           dividido: true,

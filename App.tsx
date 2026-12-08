@@ -27,7 +27,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 
-import { Gasto, RelatorioFatura, RelatorioPessoa } from './src/types';
+import { ChaveItem, ComponenteItem, Gasto, RelatorioFatura, RelatorioPessoa } from './src/types';
 import { DivisaoShare } from './src/storage/divisoesFatura';
 import { Edicao } from './src/storage/edicoesFatura';
 import { migrateDbAsync } from './src/storage/db';
@@ -235,9 +235,13 @@ function AppContent() {
     item: Gasto;
     donoAtual: string;
     preSelecionar?: string;
-    // item que foi movido/renomeado no app: a edição é descartada ao salvar a divisão,
-    // porque a divisão é aplicada antes das edições e já define com quem cada parte fica
-    edicaoParaLimpar?: Edicao;
+    chave: ChaveItem; // chave do item original em divisoes_v1
+    // item que foi movido/renomeado no app: ao salvar a divisão, o dono da edição sai
+    // (a divisão já define com quem cada parte fica) e só o nome fica
+    edicaoAnterior?: Edicao;
+    // nome que as partes da divisão herdam; null = nome original; undefined = parte de
+    // uma divisão já existente, não mexe nas edições
+    nomeBase?: string | null;
   } | null>(null);
   const [pessoaQR, setPessoaQR] = useState<{ pessoa: RelatorioPessoa; mes: string } | null>(null);
   const [termoBusca, setTermoBusca] = useState('');
@@ -395,8 +399,8 @@ function AppContent() {
   );
 
   const dadosComDivisoes = useMemo(
-    () => (dadosBrutos ? aplicarDivisoes(dadosBrutos, divisoes) : null),
-    [dadosBrutos, divisoes],
+    () => (dadosBrutos ? aplicarDivisoes(dadosBrutos, divisoes, edicoes) : null),
+    [dadosBrutos, divisoes, edicoes],
   );
 
   const dadosExibidos = useMemo(
@@ -574,50 +578,67 @@ function AppContent() {
     );
   }
 
-  function edicaoDe(item: Gasto) {
-    const k = chaveOriginal(item);
+  function edicaoDaChave(k: ChaveItem) {
     return edicoes.find(
       (e) =>
         e.item_desc === k.item_desc && e.item_data === k.item_data && e.item_valor === k.item_valor,
     );
   }
 
-  function snapshotEdicao(item: Gasto) {
+  // uma linha pode juntar várias compras (ex.: itens renomeados pra "ALMOÇO" somados ao
+  // ALMOÇO que já existia) — mover/renomear/excluir a linha vale pra todas elas
+  function componentesDe(item: Gasto, dono: string): ComponenteItem[] {
+    return (
+      item.componentes ?? [{ chave: chaveOriginal(item), donoOriginal: item.donoOriginal ?? dono }]
+    );
+  }
+
+  function snapshotEdicao(item: Gasto, dono: string) {
     const mes = mesSelecionado;
-    const chave = { mes, ...chaveOriginal(item) };
-    const anterior = edicaoDe(item);
+    const anteriores = componentesDe(item, dono).map((c) => ({
+      chave: { mes, ...c.chave },
+      anterior: edicaoDaChave(c.chave),
+    }));
     return async () => {
-      if (anterior) await salvarEdicao(anterior);
-      else await removerEdicao(chave);
+      for (const { chave, anterior } of anteriores) {
+        if (anterior) await salvarEdicao(anterior);
+        else await removerEdicao(chave);
+      }
       await reloadEdicoesTodosMeses();
     };
+  }
+
+  // grava a edição em cada compra da linha, comparando com o estado de cada uma ANTES
+  // de qualquer edição (ex.: item já movido pra MARIA que agora só foi renomeado
+  // continua com MARIA; nome igual ao original não vira edição)
+  async function aplicarEmComponentes(
+    item: Gasto,
+    dono: string,
+    mudanca: { novoDono: string; novaDesc: string } | 'excluir',
+  ) {
+    for (const c of componentesDe(item, dono)) {
+      const chave = { mes: mesSelecionado, ...c.chave };
+      if (mudanca === 'excluir') {
+        await salvarEdicao({ ...chave, novo_dono: null, nova_desc: null, deletado: true });
+        continue;
+      }
+      const novo_dono = mudanca.novoDono !== c.donoOriginal ? mudanca.novoDono : null;
+      const nova_desc = mudanca.novaDesc !== c.chave.item_desc ? mudanca.novaDesc : null;
+      if (novo_dono === null && nova_desc === null) await removerEdicao(chave);
+      else await salvarEdicao({ ...chave, novo_dono, nova_desc, deletado: false });
+    }
+    await reloadEdicoesTodosMeses();
   }
 
   async function handleSalvarEdicao(novoDono: string, novaDesc: string) {
     if (!itemEditando) return;
     const { item } = itemEditando;
-    if (novoDono === donoAtualRef.current && novaDesc === item.descricao) return; // nada mudou
-    const restaurar = snapshotEdicao(item);
-    const original = chaveOriginal(item);
-    const donoOriginal = item.donoOriginal ?? donoAtualRef.current;
-    // compara com o estado ANTES de qualquer edição, pra não perder um ajuste anterior
-    // (ex.: item já movido pra MARIA que agora só foi renomeado continua com MARIA)
-    const novo_dono = novoDono !== donoOriginal ? novoDono : null;
-    const nova_desc = novaDesc !== original.item_desc ? novaDesc : null;
-    if (novo_dono === null && nova_desc === null) {
-      await removerEdicao({ mes: mesSelecionado, ...original });
-    } else {
-      await salvarEdicao({
-        mes: mesSelecionado,
-        ...original,
-        novo_dono,
-        nova_desc,
-        deletado: false,
-      });
-    }
-    await reloadEdicoesTodosMeses();
+    const dono = donoAtualRef.current;
+    if (novoDono === dono && novaDesc === item.descricao) return; // nada mudou
+    const restaurar = snapshotEdicao(item, dono);
+    await aplicarEmComponentes(item, dono, { novoDono, novaDesc });
     mostrarToast(
-      novoDono !== donoAtualRef.current ? `Movido para ${novoDono}` : 'Item renomeado',
+      novoDono !== dono ? `Movido para ${novoDono}` : 'Item renomeado',
       () => void restaurar(),
     );
   }
@@ -626,64 +647,63 @@ function AppContent() {
   // EditarItemModal, escolher a pessoa e salvar
   async function handleAtribuirRapido(item: Gasto, pessoa: string) {
     haptic.light();
-    const restaurar = snapshotEdicao(item);
-    const original = chaveOriginal(item);
-    await salvarEdicao({
-      mes: mesSelecionado,
-      ...original,
-      novo_dono: pessoa,
-      nova_desc: item.origemEdicao && item.descricao !== original.item_desc ? item.descricao : null,
-      deletado: false,
+    const restaurar = snapshotEdicao(item, SEM_CATEGORIA);
+    await aplicarEmComponentes(item, SEM_CATEGORIA, {
+      novoDono: pessoa,
+      novaDesc: item.descricao,
     });
-    await reloadEdicoesTodosMeses();
     mostrarToast(`"${item.descricao}" foi para ${pessoa}`, () => void restaurar());
   }
 
   async function handleDeletarItem() {
     if (!itemEditando) return;
-    const { item } = itemEditando;
-    const restaurar = snapshotEdicao(item);
-    await salvarEdicao({
-      mes: mesSelecionado,
-      ...chaveOriginal(item),
-      novo_dono: null,
-      nova_desc: null,
-      deletado: true,
-    });
-    await reloadEdicoesTodosMeses();
+    const { item, donoAtual } = itemEditando;
+    const restaurar = snapshotEdicao(item, donoAtual);
+    await aplicarEmComponentes(item, donoAtual, 'excluir');
     mostrarToast(`"${item.descricao}" removido da fatura`, () => void restaurar());
   }
 
-  function handleAbrirDivisao() {
+  // `novaDesc`: nome digitado no EditarItemModal antes de tocar em "Dividir compra" —
+  // as partes da divisão levam esse nome
+  function handleAbrirDivisao(novaDesc: string) {
     if (!itemEditando) return;
     const { item, donoAtual } = itemEditando;
-    const ed = item.editado && !item.origemDivisao ? edicaoDe(item) : undefined;
-    if (!ed || !item.origemEdicao) {
-      setItemDividindo({ item, donoAtual });
+    if (item.componentes && item.componentes.length > 1) {
+      Alert.alert(
+        'Não dá pra dividir esta linha',
+        'Ela junta compras diferentes com o mesmo nome. Para dividir, desfaça a renomeação de uma delas em Menu → Alterações deste mês.',
+      );
       return;
     }
-    // item movido/renomeado: divide o item original, já com o dono atual marcado
+    if (item.origemDivisao) {
+      // parte de uma divisão: reabre a divisão do item original
+      setItemDividindo({ item, donoAtual, chave: item.origemDivisao });
+      return;
+    }
+    const chave = chaveOriginal(item);
+    const ed = item.editado ? edicaoDaChave(chave) : undefined;
+    const nome = novaDesc !== item.descricao ? novaDesc : (ed?.nova_desc ?? null);
+    const nomeBase = nome && nome !== chave.item_desc ? nome : null;
     setItemDividindo({
       item: {
         ...item,
-        descricao: item.origemEdicao.item_desc,
-        data: item.origemEdicao.item_data,
-        valor: item.origemEdicao.item_valor,
+        descricao: nomeBase ?? chave.item_desc,
+        data: chave.item_data,
+        valor: chave.item_valor,
         editado: false,
       },
       donoAtual: item.donoOriginal ?? donoAtual,
-      preSelecionar: donoAtual,
-      edicaoParaLimpar: ed,
+      // item movido: divide o item original, já com o dono atual marcado
+      preSelecionar: ed?.novo_dono ? donoAtual : undefined,
+      chave,
+      edicaoAnterior: ed,
+      nomeBase,
     });
   }
 
   const divisaoExistente = useMemo(() => {
     if (!itemDividindo) return null;
-    const chave = itemDividindo.item.origemDivisao ?? {
-      item_desc: itemDividindo.item.descricao,
-      item_data: itemDividindo.item.data,
-      item_valor: itemDividindo.item.valor,
-    };
+    const { chave } = itemDividindo;
     return (
       divisoes.find(
         (d) =>
@@ -696,26 +716,34 @@ function AppContent() {
 
   async function handleSalvarDivisao(shares: DivisaoShare[]) {
     if (!itemDividindo) return;
-    const { item } = itemDividindo;
-    const chave = item.origemDivisao ?? {
-      item_desc: item.descricao,
-      item_data: item.data,
-      item_valor: item.valor,
-    };
+    const { chave, edicaoAnterior, nomeBase } = itemDividindo;
+    const mes = mesSelecionado;
     const anteriores = divisaoExistente?.shares;
-    const edicaoLimpa = itemDividindo.edicaoParaLimpar;
+    // a divisão já define com quem cada parte fica, então o dono de uma edição anterior
+    // sai; o nome (renomeado antes ou digitado agora) fica, e as partes herdam ele
+    const mexeNaEdicao = nomeBase !== undefined;
     await salvarDivisaoItem(chave, shares);
-    if (edicaoLimpa) {
-      await removerEdicao(edicaoLimpa);
+    if (mexeNaEdicao) {
+      if (nomeBase) {
+        await salvarEdicao({
+          mes,
+          ...chave,
+          novo_dono: null,
+          nova_desc: nomeBase,
+          deletado: false,
+        });
+      } else if (edicaoAnterior) {
+        await removerEdicao(edicaoAnterior);
+      }
       await reloadEdicoesTodosMeses();
     }
     await reloadDivisoesTodosMeses();
-    const mes = mesSelecionado;
     mostrarToast('Divisão salva', async () => {
       if (anteriores) await salvarDivisaoItem(chave, anteriores);
       else await removerDivisaoItem({ mes, ...chave });
-      if (edicaoLimpa) {
-        await salvarEdicao(edicaoLimpa);
+      if (mexeNaEdicao) {
+        if (edicaoAnterior) await salvarEdicao(edicaoAnterior);
+        else await removerEdicao({ mes, ...chave });
         await reloadEdicoesTodosMeses();
       }
       await reloadDivisoesTodosMeses();
@@ -724,12 +752,7 @@ function AppContent() {
 
   async function handleRemoverDivisao() {
     if (!itemDividindo) return;
-    const { item } = itemDividindo;
-    const chave = item.origemDivisao ?? {
-      item_desc: item.descricao,
-      item_data: item.data,
-      item_valor: item.valor,
-    };
+    const { chave } = itemDividindo;
     const anteriores = divisaoExistente?.shares;
     await removerDivisaoItem({ mes: mesSelecionado, ...chave });
     await reloadDivisoesTodosMeses();

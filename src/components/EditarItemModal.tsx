@@ -28,7 +28,7 @@ interface Props {
   pessoas: string[];
   onSalvar: (novaDono: string, novaDesc: string) => void;
   onDeletar: () => void;
-  onDividir: () => void;
+  onDividir: (novaDesc: string) => void; // nome digitado até aqui, pras partes herdarem
   onCriarRegra: (keyword: string, pessoa: string) => void;
   onCriarRegraParcela: (
     keyword: string,
@@ -111,7 +111,7 @@ export function EditarItemModal({
       );
       return;
     }
-    onDividir();
+    onDividir(desc.trim() || item!.descricao);
     onClose();
   }
 

@@ -197,4 +197,56 @@ describe('aplicarEdicoes', () => {
     const r = aplicarEdicoes(dadosBase, edicoes);
     expect(r.relatorio_por_pessoa.find((p) => p.dono === 'SOFIA')).toBeUndefined();
   });
+
+  describe('itens renomeados pro nome de um item que já existe', () => {
+    const dados: RelatorioFatura = {
+      mes: '2025-01',
+      total_fatura: 100,
+      relatorio_por_pessoa: [
+        {
+          dono: 'JOAO',
+          itens: [
+            { descricao: 'ALMOÇO', valor: 60, data: 'Agrupado' },
+            { descricao: 'PADARIA', valor: 15, data: '2025-01-03' },
+            { descricao: 'LANCHONETE', valor: 25, data: '2025-01-04' },
+          ],
+          total_individual: 100,
+        },
+      ],
+    };
+    const renomeacoes: Edicao[] = [
+      ed({ item_desc: 'PADARIA', item_data: '2025-01-03', item_valor: 15, nova_desc: 'ALMOÇO' }),
+      ed({ item_desc: 'LANCHONETE', item_data: '2025-01-04', item_valor: 25, nova_desc: 'ALMOÇO' }),
+    ];
+
+    it('juntam numa linha só e guardam a chave de cada compra', () => {
+      const r = aplicarEdicoes(dados, renomeacoes);
+      const itens = r.relatorio_por_pessoa[0].itens;
+      expect(itens).toHaveLength(1);
+      expect(itens[0].valor).toBeCloseTo(100);
+      expect(itens[0].componentes?.map((c) => c.chave.item_desc)).toEqual([
+        'ALMOÇO',
+        'PADARIA',
+        'LANCHONETE',
+      ]);
+      expect(itens[0].componentes?.every((c) => c.donoOriginal === 'JOAO')).toBe(true);
+    });
+
+    it('mover cada componente leva a linha inteira (sem sobrar um ALMOÇO para trás)', () => {
+      const juntado = aplicarEdicoes(dados, renomeacoes).relatorio_por_pessoa[0].itens[0];
+      // o que o App grava ao mover a linha juntada pra SOFIA: uma edição por componente
+      const mover: Edicao[] = juntado.componentes!.map((c) =>
+        ed({
+          ...c.chave,
+          novo_dono: 'SOFIA',
+          nova_desc: c.chave.item_desc === 'ALMOÇO' ? null : 'ALMOÇO',
+        }),
+      );
+      const r = aplicarEdicoes(dados, mover);
+      expect(r.relatorio_por_pessoa.find((p) => p.dono === 'JOAO')).toBeUndefined();
+      const sofia = r.relatorio_por_pessoa.find((p) => p.dono === 'SOFIA')!;
+      expect(sofia.itens).toHaveLength(1);
+      expect(sofia.total_individual).toBeCloseTo(100);
+    });
+  });
 });

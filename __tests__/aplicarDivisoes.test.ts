@@ -139,4 +139,24 @@ describe('aplicarDivisoes', () => {
       final.relatorio_por_pessoa.find((p) => p.dono === 'CARLA')?.total_individual,
     ).toBeCloseTo(60);
   });
+
+  it('item renomeado e depois dividido: as partes levam o nome novo', () => {
+    const divisoes = [divisao({ shares: [{ pessoa: 'ANA', valor: 60 }] })];
+    const edicoes: Edicao[] = [
+      {
+        mes: '2025-01',
+        item_desc: 'MERCADO',
+        item_data: '2025-01-10',
+        item_valor: 100,
+        novo_dono: null,
+        nova_desc: 'FEIRA',
+        deletado: false,
+      },
+    ];
+    const final = aplicarEdicoes(aplicarDivisoes(dadosBase, divisoes, edicoes), edicoes);
+    const descricoes = final.relatorio_por_pessoa.flatMap((p) => p.itens.map((i) => i.descricao));
+    expect(descricoes).toEqual(expect.arrayContaining(['FEIRA - ANA', 'FEIRA - JOAO']));
+    expect(descricoes.some((d) => d.startsWith('MERCADO'))).toBe(false);
+    expect(final.total_fatura).toBeCloseTo(150);
+  });
 });

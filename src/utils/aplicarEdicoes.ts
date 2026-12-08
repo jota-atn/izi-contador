@@ -1,9 +1,24 @@
-import { Gasto, RelatorioFatura, RelatorioPessoa } from '../types';
+import { ComponenteItem, Gasto, RelatorioFatura, RelatorioPessoa } from '../types';
 import { Edicao } from '../storage/edicoesFatura';
 import { chaveEdicao } from './reconciliarEdicoes';
 
 function chave(item: Gasto): string {
   return chaveEdicao({ item_desc: item.descricao, item_data: item.data, item_valor: item.valor });
+}
+
+function componenteDe(item: Gasto, dono: string): ComponenteItem {
+  return {
+    chave: item.origemEdicao ?? {
+      item_desc: item.descricao,
+      item_data: item.data,
+      item_valor: item.valor,
+    },
+    donoOriginal: item.donoOriginal ?? dono,
+  };
+}
+
+function componentesDe(item: Gasto, dono: string): ComponenteItem[] {
+  return item.componentes ?? [componenteDe(item, dono)];
 }
 
 export function aplicarEdicoes(dados: RelatorioFatura, edicoes: Edicao[]): RelatorioFatura {
@@ -41,6 +56,10 @@ export function aplicarEdicoes(dados: RelatorioFatura, edicoes: Edicao[]): Relat
       const p = pessoasMap.get(dono)!;
       const existente = p.itens.find((i) => i.descricao === desc);
       if (existente) {
+        // a linha passa a juntar compras diferentes — guarda a chave de cada uma, senão
+        // mover/renomear/excluir a linha só alcançaria a primeira delas
+        existente.componentes ??= [componenteDe(existente, dono)];
+        existente.componentes.push(...componentesDe(gastoFinal, pessoa.dono));
         existente.valor = parseFloat((existente.valor + item.valor).toFixed(2));
         if (foiEditado) existente.editado = true;
       } else {

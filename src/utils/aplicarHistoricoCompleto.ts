@@ -13,8 +13,9 @@ export function aplicarHistoricoCompleto(
 ): Historico {
   const resultado: Historico = {};
   for (const [mes, dados] of Object.entries(historico)) {
-    const comDivisoes = aplicarDivisoes(dados, divisoesPorMes[mes] ?? []);
-    resultado[mes] = aplicarEdicoes(comDivisoes, edicoesPorMes[mes] ?? []);
+    const edicoes = edicoesPorMes[mes] ?? [];
+    const comDivisoes = aplicarDivisoes(dados, divisoesPorMes[mes] ?? [], edicoes);
+    resultado[mes] = aplicarEdicoes(comDivisoes, edicoes);
   }
   return resultado;
 }
